@@ -8,6 +8,7 @@ local CategoryButtons = require("ui/category_buttons")
 local SortButtons    = require("ui/sort_buttons")
 local RecipeList     = require("ui/recipe_list")
 local L              = require("ui/panel_layout")
+local Favorites      = require("data/favorites_store")
 -- 拆分模块：各自把方法挂回本类（模块返回 function(RecipePanel)）
 local InstallMatch     = require("ui/recipe_panel_match")
 local InstallContainer = require("ui/recipe_panel_container")
@@ -29,7 +30,7 @@ local CATEGORIES = {
     { id = "cookpot",    label = STRINGS.CSP.CATEGORY_COOKPOT },
     { id = "device",     label = STRINGS.CSP.CATEGORY_DEVICE },
     { id = "mod",        label = STRINGS.CSP.CATEGORY_MOD },
-    { id = "buff",       label = STRINGS.CSP.CATEGORY_BUFF },
+    { id = "favorite",   label = STRINGS.CSP.CATEGORY_FAVORITE },
 }
 
 local SORT_STATE_NONE = SortButtons.STATE_NONE
@@ -59,11 +60,20 @@ local RecipePanel = Class(Widget, function(self, cookbook_data, env, player_inst
     self._accepts_stacks = false
     self._use_quantity_matching = false
 
+    self._favorites_visible = Favorites.Count() > 0
+
     self._category  = self._prefs.category  or "all"
     if self._category == "craftable" and self._backpack_check_mode == "off" then
         self._category = "all"
     end
     if self._category == "mod" and not next(self.data.categories["mod"] or {}) then
+        self._category = "all"
+    end
+    -- 旧版本存过 BUFF 分类，删掉后回退「全部」，避免打开面板列表空白
+    if self._category == "buff" then
+        self._category = "all"
+    end
+    if self._category == "favorite" and not self._favorites_visible then
         self._category = "all"
     end
     self._sort_id   = self._prefs.sort_id   or nil
@@ -189,6 +199,8 @@ local RecipePanel = Class(Widget, function(self, cookbook_data, env, player_inst
         else
             self._auto_cook:CookWithIngredients(recipe_name, ingredients, multi_pot)
         end
+    end, function()
+        self:_OnFavoriteChanged()
     end))
     self._recipe_popup:SetPosition(140, 0)
 
@@ -201,7 +213,10 @@ function RecipePanel:MakeButtons()
         table.insert(entries, { kind = "auto", label = STRINGS.CSP.BTN_AUTO_COOK })
     end
     for _, cfg in ipairs(CATEGORIES) do
-        if cfg.id ~= "mod" or next(self.data.categories["mod"] or {}) then
+        -- 模组分类：没有模组料理时隐藏；收藏分类：没有收藏时隐藏
+        local has_content = (cfg.id ~= "mod" or next(self.data.categories["mod"] or {}) ~= nil)
+            and (cfg.id ~= "favorite" or self._favorites_visible)
+        if has_content then
             table.insert(entries, { kind = "cat", id = cfg.id, label = cfg.label })
         end
     end
@@ -258,8 +273,23 @@ function RecipePanel:RequestClose()
     end
 end
 
+-- 弹窗里收藏/取消收藏后的联动：收藏按钮的显隐跟着「有没有收藏」变，变化时整列需要重排
+function RecipePanel:_OnFavoriteChanged()
+    local has_any = Favorites.Count() > 0
+    if has_any ~= self._favorites_visible then
+        self._favorites_visible = has_any
+        if not has_any and self._category == "favorite" then
+            self._category = "all"
+            self._prefs.category = "all"
+        end
+        self.btn_root:KillAllChildren()
+        self:MakeButtons()
+    end
+    self:RefreshDisplay()
+end
+
 function RecipePanel:_BuildRawList()
-    if self._category == "all" or self._category == "buff" or self._category == "craftable" then
+    if self._category == "all" or self._category == "favorite" or self._category == "craftable" then
         return self.data.all
     end
     if self._category == "cookpot" then
@@ -312,16 +342,16 @@ function RecipePanel:RefreshDisplay()
     local raw = self._cached_raw
 
     local items = {}
-    local is_buff = self._category == "buff"
+    local is_favorite = self._category == "favorite"
     local is_craftable = self._category == "craftable"
     local filter = self._matching_recipes or self._possible_recipes
 
-    -- 总览分类（全部/模组/BUFF）展示所有设备的料理，不受当前设备限制：
+    -- 总览分类（全部/模组/收藏）展示所有设备的料理，不受当前设备限制：
     -- 当前设备做不了的由列表按 _cooker_recipes 显示为锁定图标。
     -- 同名多设备丹方（xd_liandanlu / xd_xcdf）只留一条，优先当前设备那份。
     local show_all_devices = self._category == "all"
         or self._category == "mod"
-        or self._category == "buff"
+        or self._category == "favorite"
     if show_all_devices then
         local best = {}
         local order = {}
@@ -348,7 +378,7 @@ function RecipePanel:RefreshDisplay()
         if not show_all_devices and v.device and v.device ~= self._cooker then
             valid = false
         end
-        if valid and is_buff and not v.has_buff then
+        if valid and is_favorite and not Favorites.IsFavorite(v.prefab) then
             valid = false
         end
         if valid and is_craftable then

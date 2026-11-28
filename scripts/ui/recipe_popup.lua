@@ -8,22 +8,27 @@ local Text        = require("widgets/text")
 
 local ReqSection   = require("ui/recipe_popup_req_section")
 local CraftSection = require("ui/recipe_popup_craft_section")
+local Favorites    = require("data/favorites_store")
 
 local POPUP_W = 200
 local POPUP_H = 260
 local BUFF_MAX_W = POPUP_W - 20
 local MARQUEE_INTERVAL = 0.2
 
+-- 标题行的垂直中心：名字与左侧收藏星共用，保证两者在同一水平线上
+local NAME_Y = POPUP_H / 2 - 15
+
 local CRAFT_VIEW_H = 155
 
 local SCROLL_STEP = ReqSection.LAYOUT.SCROLL_STEP
 
-local RecipePopup = Class(Widget, function(self, prefs, get_craftable_fn, cook_fn)
+local RecipePopup = Class(Widget, function(self, prefs, get_craftable_fn, cook_fn, on_favorite_changed)
     Widget._ctor(self, "RecipePopup")
 
     self._prefs = prefs or {}
     self._get_craftable_fn = get_craftable_fn
     self._cook_fn = cook_fn
+    self._on_favorite_changed = on_favorite_changed
 
     self:SetScale(2, 2, 2)
 
@@ -33,7 +38,7 @@ local RecipePopup = Class(Widget, function(self, prefs, get_craftable_fn, cook_f
     self.bg:MoveToBack()
 
     self.name_text = self:AddChild(Text(UIFONT, 26))
-    self.name_text:SetPosition(0, POPUP_H / 2 - 15)
+    self.name_text:SetPosition(0, NAME_Y)
     self.name_text:SetColour(1, 0.9, 0.5, 1)
 
     self.name_icon = self:AddChild(ImageButton(
@@ -56,6 +61,24 @@ local RecipePopup = Class(Widget, function(self, prefs, get_craftable_fn, cook_f
         if not self._showing_craft then
             ReqSection.ApplyScroll(self._min_section)
             ReqSection.ApplyScroll(self._max_section)
+        end
+    end)
+
+    -- 收藏星标：放在料理名字左侧，点击切换收藏（本体 global_redux 的实心/空心星）
+    self.fav_star = self:AddChild(ImageButton(
+        "images/global_redux.xml", "star_uncheck.tex", "star_uncheck.tex", "star_uncheck.tex", "star_uncheck.tex",
+        nil, nil, {0.4, 0.4}, {0, 0}
+    ))
+    self.fav_star.scale_on_focus = false
+    self.fav_star.move_on_click = false
+    self.fav_star:Hide()
+    self.fav_star:SetOnClick(function()
+        local data = self._current_recipe_data
+        if data == nil then return end
+        local now = Favorites.Toggle(data.prefab)
+        self:_RefreshFavoriteStar(now)
+        if self._on_favorite_changed then
+            self._on_favorite_changed(data.prefab, now)
         end
     end)
 
@@ -120,6 +143,11 @@ local RecipePopup = Class(Widget, function(self, prefs, get_craftable_fn, cook_f
     self:Hide()
 end)
 
+function RecipePopup:_RefreshFavoriteStar(is_favorite)
+    local tex = is_favorite and "star_checked.tex" or "star_uncheck.tex"
+    self.fav_star:SetTextures("images/global_redux.xml", tex, tex, tex, tex, nil, {0.4, 0.4}, {0, 0})
+end
+
 function RecipePopup:_ApplyCraftView()
     if self._showing_craft then
         self._min_section.root:Hide()
@@ -157,6 +185,7 @@ local function _round1(v) return math.floor((v or 0) * 10 + 0.5) / 10 end
 function RecipePopup:ShowForRecipe(data, S, T)
     if data == nil then
         self.name_icon:Hide()
+        self.fav_star:Hide()
         self:Hide()
         return
     end
@@ -167,6 +196,18 @@ function RecipePopup:ShowForRecipe(data, S, T)
     local name_w = self.name_text:GetRegionSize()
     self.name_icon:SetPosition(name_w / 2 + 3, POPUP_H / 2 - 18)
     self.name_icon:Show()
+
+    -- 星标跟着名字走，名字过长时夹在弹窗左边界内；y 与名字共用 NAME_Y，保证中线对齐
+    -- 星星半径约 6.08（0.4 * 30.4 / 2），偏移 11 让右边缘离文字约 3px
+    local star_x = -(name_w / 2 + 11)
+    local star_min_x = -(POPUP_W / 2 - 6)
+    if star_x < star_min_x then
+        star_x = star_min_x
+    end
+    -- 视觉微调：Down 2 / Right 3，让星点更贴近文字基线
+    self.fav_star:SetPosition(star_x + 3, NAME_Y - 2)
+    self:_RefreshFavoriteStar(Favorites.IsFavorite(data.prefab))
+    self.fav_star:Show()
 
     local stats = string.format(STRINGS.CSP.POPUP_STATS_FMT,
         _round1(data.health), _round1(data.hunger), _round1(data.sanity))

@@ -1,4 +1,4 @@
--- 分类按钮列：可选的「自动做饭」「关闭」按钮 + 分类按钮（全部/原版/设备/模组/BUFF/可做）
+-- 分类按钮列：可选的「自动做饭」「关闭」按钮 + 分类按钮（全部/原版/设备/模组/收藏/可做）
 -- 与排序按钮共用同一条竖向按钮列，起始 y 由面板统一计算后传入
 local Widget = require("widgets/widget")
 local ImageButton = require("widgets/imagebutton")
