@@ -10,15 +10,11 @@ local CRAFTING_ATLAS_RESOLVED = resolvefilepath(CRAFTING_ATLAS)
 local SLOT_VISUAL = 64
 local SLOT_GAP = 6
 local SLOT_PAD = 4
-local CHECKBOX_SIZE = 36
 
-local PotPreviewBar = Class(Widget, function(self, initial_checked, on_toggle, on_up, on_down, use_quantity)
+local PotPreviewBar = Class(Widget, function(self, on_up, on_down, use_quantity)
     Widget._ctor(self, "PotPreviewBar")
 
-    self._checked = initial_checked or false
     self._use_quantity = use_quantity == true
-    self._current_ingredients = nil
-    self._on_toggle = on_toggle
 
     local slot_area_w = 4 * SLOT_VISUAL + 3 * SLOT_GAP + SLOT_PAD * 2
     self._total_w = slot_area_w
@@ -74,42 +70,10 @@ local PotPreviewBar = Class(Widget, function(self, initial_checked, on_toggle, o
     self._arrow_down.scale_on_focus = false
     self._arrow_down.move_on_click = false
     self._arrow_down:SetOnClick(on_down or function() end)
-
-    self.cb_icon = self:AddChild(Image("images/button_icons2.xml", self._checked and "enabled_filter.tex" or "disabled_filter.tex"))
-    self.cb_icon:ScaleToSize(CHECKBOX_SIZE, CHECKBOX_SIZE)
-    self.cb_icon:SetPosition(-50, -67)
-
-    self.cb_btn = self:AddChild(ImageButton(
-        "images/ui.xml", "blank.tex", "blank.tex", nil, "blank.tex",
-        nil, nil, {1, 1}, {0, 0}
-    ))
-    self.cb_btn.image:ScaleToSize(CHECKBOX_SIZE + 8, CHECKBOX_SIZE + 8)
-    self.cb_btn.image:SetTint(0, 0, 0, 0)
-    self.cb_btn:SetPosition(-50, -67)
-    self.cb_btn.scale_on_focus = false
-    self.cb_btn.move_on_click = false
-    self.cb_btn:SetOnClick(function()
-        self._checked = not self._checked
-        local tex = self._checked and "enabled_filter.tex" or "disabled_filter.tex"
-        self.cb_icon:SetTexture("images/button_icons2.xml", tex)
-        if self._checked then
-            self._bar_root:Show()
-        else
-            self._bar_root:Hide()
-        end
-        if self._on_toggle then
-            self._on_toggle(self._checked)
-        end
-    end)
-
-    if not self._checked then
-        self._bar_root:Hide()
-    end
 end)
 
 function PotPreviewBar:GetBarWidth() return self._total_w end
 function PotPreviewBar:GetBarHeight() return self._total_h end
-function PotPreviewBar:IsChecked() return self._checked end
 
 function PotPreviewBar:SetSlotLabel(text)
     if self._slot_label then
@@ -118,9 +82,6 @@ function PotPreviewBar:SetSlotLabel(text)
 end
 
 function PotPreviewBar:UpdateSlots(ingredients, use_quantity)
-    self._current_ingredients = ingredients
-    self._current_use_quantity = use_quantity
-
     local quantity_mode = use_quantity
     if quantity_mode == nil then
         quantity_mode = self._use_quantity

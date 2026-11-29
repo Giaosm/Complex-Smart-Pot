@@ -61,10 +61,13 @@ end
 -- 开关低频变化而容器高频开关：TTL 复用；设置界面打开时作废缓存
 -- 勋章开关对「容器是否带 dragtype」敏感，结果必须按容器缓存，不能共用一个值
 local _DRAG_SWITCH_TTL = 1
-local _conflict_cache = {}
+-- 弱键：容器 widget 每次开容器都会新建、关闭后被 Kill，强引用会把它们全部钉住
+local _conflict_cache = setmetatable({}, { __mode = "k" })
 
 local function Invalidate()
-    _conflict_cache = {}
+    for k in pairs(_conflict_cache) do
+        _conflict_cache[k] = nil
+    end
 end
 
 local function UiDragConflict(cw)
@@ -118,7 +121,7 @@ function ContainerUiDrag.Init(config, panel_manager, addclasspostconstruct)
         local _Open = self.Open
         self.Open = function(self, container, doer, ...)
             _Open(self, container, doer, ...)
-            if self.csp_draggable or not Config.IsUiDragEnabled() or UiDragConflict(self) then return end
+            if self.csp_draggable or not Config.enable_ui_drag or UiDragConflict(self) then return end
 
             local uikey = self.container.prefab
             local widget = GetContainerWidget(self)

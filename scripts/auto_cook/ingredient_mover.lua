@@ -1,9 +1,8 @@
 -- 食材移动：在容器/背包/锅之间搬运食材；食材来源扫描统一由 inventory_scanner 提供
 local GetStackSize = require("utils/getstacksize")
-local Action = require("auto_cook/cooking_action")
 local Scanner = require("inventory/inventory_scanner")
+local PlayerInv = require("utils/player_inv")
 
-local PlayerInv = Action.PlayerInv
 local GetSlotsFromAll = Scanner.GetSlotsFromAll
 
 local function containerCanHas(invent, item)
@@ -71,24 +70,36 @@ local function MoveItemFromCountOfSlot(slot, srccontainer, destcontainer, count)
     end
 end
 
--- 按需求清单从各来源凑齐食材，返回槽位及数量列表；数量不足返回 nil
--- data 支持 prefab 数组或 {prefab = count} 数量表
-local function CheckIng(data, auto_cook_source, notcont)
-    local ing_data = {}
+-- 需求清单归一化：支持 prefab 数组（每项 1 份）、{prefab = count} 数量表、数组内 {prefab=, count=}
+local function ToCounts(data)
+    local counts = {}
     if #data > 0 then
-        for _, prefab in ipairs(data) do
-            ing_data[prefab] = (ing_data[prefab] or 0) + 1
+        for _, p in ipairs(data) do
+            local name = type(p) == "table" and p.prefab or p
+            counts[name] = (counts[name] or 0) + (type(p) == "table" and p.count or 1)
         end
     else
-        for prefab, count in pairs(data) do
-            ing_data[prefab] = count
+        for name, count in pairs(data) do
+            if type(name) == "string" then
+                counts[name] = count
+            end
         end
     end
+    return counts
+end
 
-    local total_need = 0
-    for _, count in pairs(ing_data) do
-        total_need = total_need + count
+local function SumValues(t)
+    local total = 0
+    for _, count in pairs(t) do
+        total = total + count
     end
+    return total
+end
+
+-- 按需求清单从各来源凑齐食材，返回槽位及数量列表；数量不足返回 nil
+local function CheckIng(data, auto_cook_source, notcont)
+    local ing_data = ToCounts(data)
+    local total_need = SumValues(ing_data)
 
     local slots = GetSlotsFromAll(auto_cook_source)
     local order_slots = {}
@@ -129,19 +140,7 @@ local LJ_INGREDIENT_SLOTS = 4
 -- required 支持 prefab 数组或 {prefab = count} 数量表
 local function SyncPotContents(container, cont, required, auto_cook_source, cooker_prefab)
     local items = container:GetItems() or {}
-    local need = {}
-    if #required > 0 then
-        for _, p in ipairs(required) do
-            local name = type(p) == "table" and p.prefab or p
-            need[name] = (need[name] or 0) + (type(p) == "table" and p.count or 1)
-        end
-    else
-        for name, count in pairs(required) do
-            if type(name) == "string" then
-                need[name] = count
-            end
-        end
-    end
+    local need = ToCounts(required)
 
     -- 判断是否"4槽可堆叠 cooker"（如 medal_cookpot）：这种锅需要每格只放 1 个并占满 4 槽，
     -- 因此判断锅里已有食材时也必须按"每格最多 1 个"保留，把堆叠拆开，否则锅无法占满、烹饪无法触发
@@ -180,11 +179,7 @@ local function SyncPotContents(container, cont, required, auto_cook_source, cook
         end
     end
 
-    local remaining = 0
-    for _, count in pairs(need) do
-        remaining = remaining + count
-    end
-    if remaining == 0 then
+    if SumValues(need) == 0 then
         return true
     end
 

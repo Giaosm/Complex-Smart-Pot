@@ -2,7 +2,7 @@
 local isCh = locale and locale:match("^zh")
 
 name = isCh and "复杂智能锅" or "Complex Smart Pot"
-version = "1.2.2.2"
+version = "1.2.2.3"
 author = "哇唧唧哇"
 forumthread = ""
 dont_starve_compatible = false
@@ -70,6 +70,39 @@ configuration_options = {
                 or "Saves recipe after first cook, preview bar switches memory slots, one-click auto-fill" },
         },
         default = "memory",
+    },
+    {
+        name = "auto_cook_range",
+        label = isCh and "自动做饭搜索范围" or "Auto Cook Range",
+        hover = isCh and "自动做饭时寻找附近锅的范围（4 = 1 格地皮，值为半径）"
+            or "Search radius for nearby cookers when auto-cooking (4 = 1 tile, value is the radius)",
+        options = {
+            { description = "4", data = 4 },
+            { description = "8", data = 8 },
+            { description = "12", data = 12 },
+            { description = "16", data = 16 },
+            { description = "20", data = 20 },
+            { description = "24", data = 24 },
+            { description = "28", data = 28 },
+            { description = "32", data = 32 },
+            { description = "36", data = 36 },
+            { description = "40", data = 40 },
+            { description = "44", data = 44 },
+            { description = "48", data = 48 },
+            { description = "52", data = 52 },
+            { description = "56", data = 56 },
+            { description = "60", data = 60 },
+            { description = "64", data = 64 },
+            { description = "68", data = 68 },
+            { description = "72", data = 72 },
+            { description = "76", data = 76 },
+            { description = "80", data = 80 },
+            { description = "84", data = 84 },
+            { description = "88", data = 88 },
+            { description = "92", data = 92 },
+            { description = "96", data = 96 },
+        },
+        default = 8,
     },
     {
         name = "enable_backpack_check",

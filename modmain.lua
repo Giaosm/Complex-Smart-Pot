@@ -19,6 +19,7 @@ Config.Setup({
     language               = GetModConfigData("language"),
     enable_auto_cook       = GetModConfigData("enable_auto_cook"),
     auto_cook_mode         = GetModConfigData("auto_cook_mode"),
+    auto_cook_range        = GetModConfigData("auto_cook_range"),
     enable_backpack_check  = GetModConfigData("enable_backpack_check"),
     recipe_select_behavior = GetModConfigData("recipe_select_behavior"),
     enable_hof_compat      = GetModConfigData("enable_hof_compat"),
@@ -39,7 +40,7 @@ local _language_map = {
     ru = "ru",  russian = "ru",
 }
 local function LoadLanguage()
-    local lang = Config.GetLanguage()
+    local lang = Config.language
     if lang == "auto" then
         lang = _language_map[_G.LanguageTranslator and _G.LanguageTranslator.defaultlang] or "en"
     else
@@ -99,7 +100,7 @@ local function InstallConsoleCommands()
     -- 设置「可做配方」最大渲染组合数
     rawset(GLOBAL, "SetMaxRenderCombos", function(n)
         Config.SetMaxRenderCombos(n)
-        print(STRINGS.CSP.COMBO_LIMIT_SET .. tostring(Config.GetMaxRenderCombos()))
+        print(STRINGS.CSP.COMBO_LIMIT_SET .. tostring(Config.max_render_combos))
     end)
 
     -- 重置烹饪锅UI位置（容器UI + 智能锅面板回到默认位置）

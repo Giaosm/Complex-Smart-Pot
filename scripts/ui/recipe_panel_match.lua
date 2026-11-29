@@ -2,6 +2,7 @@
 local Scanner = require("inventory/inventory_scanner")
 local Logger = require("debug/logger")
 local FollowText = require("widgets/followtext")
+local Set = require("utils/set_util")
 
 return function(RecipePanel)
 -- 匹配收尾：槽位容量过滤 + 清脏标记 + 调试统计（同步路径与分片路径共用）
@@ -166,12 +167,7 @@ function RecipePanel:_RefreshBackpackRecipes()
 	            else
 	                set = self.data:GetRecipesFromCombosMap(map_entry)
 	            end
-	            self._backpack_recipes = {}
-	            if set then
-	                for k, _ in pairs(set) do
-	                    self._backpack_recipes[k] = true
-	                end
-	            end
+	            self._backpack_recipes = Set.Copy(set)
             if map_entry.complete then
                 -- 完整缓存，直接使用；取消可能仍在运行的分片任务，避免"正在计算"提示残留
                 Logger.Logf("[智能锅][缓存] 命中完整映射缓存，直接使用")
@@ -186,10 +182,7 @@ function RecipePanel:_RefreshBackpackRecipes()
 	        else
             local cached = self.data:GetCachedMatch(key_bag, fixed_counts, pot_counts, self._cooker_recipes, self._max_slots, self._use_quantity_matching)
             if cached then
-                self._backpack_recipes = {}  -- 拷贝，避免槽位检查污染缓存表
-                for k, _ in pairs(cached) do
-                    self._backpack_recipes[k] = true
-                end
+                self._backpack_recipes = Set.Copy(cached)  -- 拷贝，避免槽位检查污染缓存表
                 -- 命中完整缓存，取消可能仍在运行的分片任务，避免"正在计算"提示残留
                 self:_CancelBackpackMatchTask()
                 self._match_pending = false
@@ -214,19 +207,6 @@ function RecipePanel:_RefreshBackpackRecipes()
 end
 
 -- ============ 方案A：分片匹配任务驱动 ============
-
--- 比较两个哈希表是否含完全相同的键集合
-local function SameKeySet(a, b)
-    if a == b then return true end
-    if (a == nil) ~= (b == nil) then return false end
-    for k in pairs(a) do
-        if not b[k] then return false end
-    end
-    for k in pairs(b) do
-        if not a[k] then return false end
-    end
-    return true
-end
 
 -- 懒创建头顶计算提示（StopMonitor 销毁后下次显示时自动重建）
 function RecipePanel:_CreateCalcHint()
@@ -349,24 +329,12 @@ function RecipePanel:_StepBackpackMatchTask()
         local partial = task:GetPartialResult()
         local partial_env = task:GetPartialResultEnv()
         if partial ~= nil or partial_env ~= nil then
-            local new_bp = {}
-            if partial ~= nil then
-                for k, _ in pairs(partial) do
-                    new_bp[k] = true
-                end
-            end
-            if partial_env ~= nil then
-                for k, _ in pairs(partial_env) do
-                    new_bp[k] = true
-                end
-            end
+            local new_bp = Set.Copy(partial)
+            Set.Merge(new_bp, partial_env)
             -- 仅当有新增料理才刷新，避免无变化刷屏
-            if not SameKeySet(self._last_backpack_partial, new_bp) then
+            if not Set.Same(self._last_backpack_partial, new_bp) then
                 self._backpack_recipes = new_bp
-                self._last_backpack_partial = {}
-                for k, _ in pairs(new_bp) do
-                    self._last_backpack_partial[k] = true
-                end
+                self._last_backpack_partial = Set.Copy(new_bp)
                 partial_updated = true
             end
         end
@@ -410,26 +378,13 @@ function RecipePanel:_ApplyBackpackMatchResult(result, combos_map, result_env, e
         self.data:CacheMatch(is_fixed and nil or result, info[1], info[2], info[3], self._cooker_recipes, self._max_slots, self._use_quantity_matching, combos_map, not is_fixed, nil, is_fixed and nil or result_env, env_combos_map)
         self._match_task_cache_info = nil
     end
-    self._backpack_recipes = {}
     -- env_only 补算场景：result（普通）为 nil，需从缓存合并普通料理部分 + 新算的环境料理部分
-    if result ~= nil then
-        for k, _ in pairs(result) do
-            self._backpack_recipes[k] = true
-        end
-    else
+    local base = result
+    if base == nil then
         -- 用真实数量(raw)查缓存，与主面板 key 一致，避免补算时普通料理缓存 miss
-        local cached = self.data:GetCachedMatch(self._cached_bag_counts_raw or self._cached_bag_counts, self._cached_fixed_counts or self._cached_pot_counts, self._cached_pot_counts, self._cooker_recipes, self._max_slots, self._use_quantity_matching)
-        if cached then
-            for k, _ in pairs(cached) do
-                self._backpack_recipes[k] = true
-            end
-        end
+        base = self.data:GetCachedMatch(self._cached_bag_counts_raw or self._cached_bag_counts, self._cached_fixed_counts or self._cached_pot_counts, self._cached_pot_counts, self._cooker_recipes, self._max_slots, self._use_quantity_matching)
     end
-    if result_env ~= nil then
-        for k, _ in pairs(result_env) do
-            self._backpack_recipes[k] = true
-        end
-    end
+    self._backpack_recipes = Set.Union(base, result_env) or {}
     self._match_pending = false
     self._cached_env_fingerprint = Logger.GetEnvFingerprintForDim("season+moon")
 

@@ -1,7 +1,5 @@
 -- 食谱面板：协调按钮列、料理列表、详情弹窗、预览条，负责容器监听、实时筛选、可做检测
 local Widget         = require("widgets/widget")
-local ImageButton    = require("widgets/imagebutton")
-local Text           = require("widgets/text")
 local RecipePopup    = require("ui/recipe_popup")
 local PotPreviewBar  = require("ui/pot_preview_bar")
 local CategoryButtons = require("ui/category_buttons")
@@ -36,7 +34,7 @@ local CATEGORIES = {
 local SORT_STATE_NONE = SortButtons.STATE_NONE
 local SORT_STATE_DESC = SortButtons.STATE_DESC
 
-local RecipePanel = Class(Widget, function(self, cookbook_data, env, player_inst, backpack_check_mode, auto_cook_source, auto_cook_mode, range_init, prefs, select_mode, debug_logging)
+local RecipePanel = Class(Widget, function(self, cookbook_data, env, player_inst, backpack_check_mode, auto_cook_source, auto_cook_mode, range_init, prefs, select_mode)
     Widget._ctor(self, "RecipePanel")
 
     self.data = cookbook_data
@@ -49,7 +47,6 @@ local RecipePanel = Class(Widget, function(self, cookbook_data, env, player_inst
     self._auto_cook_mode = auto_cook_mode or "normal"
     self._prefs = prefs or {}
     self._select_mode = select_mode or "click"
-    self._debug_logging = debug_logging == true
 
     self._cooker = nil
     self._cooker_recipes = nil
@@ -57,7 +54,6 @@ local RecipePanel = Class(Widget, function(self, cookbook_data, env, player_inst
     self._brewing_ingredients = nil
     self._brewer_recipes = nil
     self._max_slots = 4
-    self._accepts_stacks = false
     self._use_quantity_matching = false
 
     self._favorites_visible = Favorites.Count() > 0
@@ -78,7 +74,6 @@ local RecipePanel = Class(Widget, function(self, cookbook_data, env, player_inst
     end
     self._sort_id   = self._prefs.sort_id   or nil
     self._sort_state = self._prefs.sort_state or SORT_STATE_NONE
-    self._show_memory = self._prefs.show_memory or false
 
     self._matching_recipes = nil
     self._possible_recipes = nil
@@ -98,7 +93,6 @@ local RecipePanel = Class(Widget, function(self, cookbook_data, env, player_inst
     self._cached_bag_counts_raw = nil
     self._cached_sorted_defs = nil
     self._match_task = nil         -- 分片匹配任务
-    self._match_task_bag_sig = nil -- 库存快照签名（用于取消过期任务）
     self._match_pending = false    -- 分片完成后待刷新
     self._match_step_scheduled = false  -- 分片每帧驱动是否已调度
     self._preserve_scroll = false  -- 渐进显示期间保持滚动位置
@@ -126,10 +120,7 @@ local RecipePanel = Class(Widget, function(self, cookbook_data, env, player_inst
     self._calc_hint = nil  -- 头顶计算提示（懒创建，见 _CreateCalcHint）
 
     if self._enable_auto_cook and self._auto_cook_mode == "memory" then
-        self._pot_bar = self:AddChild(PotPreviewBar(self._show_memory, function(checked)
-            self._show_memory = checked
-            self._prefs.show_memory = checked
-        end, function()
+        self._pot_bar = self:AddChild(PotPreviewBar(function()
             if self._pending_recipe_name then
                 local idx = self._auto_cook:GetCurrentSlotIndex(self._pending_recipe_name)
                 self._auto_cook:SwitchToRecipeSlot(self._pending_recipe_name, idx - 1)
@@ -141,51 +132,6 @@ local RecipePanel = Class(Widget, function(self, cookbook_data, env, player_inst
             end
         end, self._use_quantity_matching))
         self._pot_bar:SetPosition(L.LIST_X + L.LIST_WIDTH / 2 - self._pot_bar:GetBarWidth() / 2 - 3, L.LIST_TOP + 40 + self._pot_bar:GetBarHeight() / 2)
-
-        self._range_arrows = self:AddChild(Widget("range_arrows"))
-        local cb_local_x = -50
-        local cb_local_y = -67
-        local cb_world_x = self._pot_bar:GetPosition().x + cb_local_x
-        local cb_world_y = self._pot_bar:GetPosition().y + cb_local_y
-        local arrow_w = 32
-        local arrow_base_x = cb_world_x - 60
-
-        local function refresh_range()
-            local v = self._auto_cook:GetRangeSearch()
-            self._range_text:SetString(tostring(v))
-        end
-
-        self._arrow_left = self._range_arrows:AddChild(ImageButton(
-            "images/ui.xml",
-            "crafting_inventory_arrow_l_idle.tex",
-            "crafting_inventory_arrow_l_hl.tex",
-            nil, nil
-        ))
-        self._arrow_left:ForceImageSize(arrow_w, arrow_w)
-        self._arrow_left:SetPosition(arrow_base_x - arrow_w / 2, cb_world_y)
-        self._arrow_left:SetOnClick(function()
-            self._auto_cook:SetRangeSearch(self._auto_cook:GetRangeSearch() - 1)
-            refresh_range()
-        end)
-
-        self._range_text = self._range_arrows:AddChild(Text(UIFONT, 32, "30"))
-        self._range_text:SetHAlign(ANCHOR_MIDDLE)
-        self._range_text:SetPosition(arrow_base_x + 8, cb_world_y)
-
-        self._arrow_right = self._range_arrows:AddChild(ImageButton(
-            "images/ui.xml",
-            "crafting_inventory_arrow_r_idle.tex",
-            "crafting_inventory_arrow_r_hl.tex",
-            nil, nil
-        ))
-        self._arrow_right:ForceImageSize(arrow_w, arrow_w)
-        self._arrow_right:SetPosition(arrow_base_x + arrow_w / 2 + 16, cb_world_y)
-        self._arrow_right:SetOnClick(function()
-            self._auto_cook:SetRangeSearch(self._auto_cook:GetRangeSearch() + 1)
-            refresh_range()
-        end)
-
-        refresh_range()
     end
 
     self._recipe_popup = self:AddChild(RecipePopup(self._prefs, function(recipe_item)
@@ -251,7 +197,7 @@ function RecipePanel:MakeButtons()
         end,
     }))
 
-    self._sort_buttons = self.btn_root:AddChild(SortButtons({
+    self.btn_root:AddChild(SortButtons({
         current_id = self._sort_id,
         current_state = self._sort_state,
         start_y = start_y - #entries * (L.BTN_H + L.BTN_GAP),
@@ -499,7 +445,8 @@ function RecipePanel:ScrollToRecipe(prefab)
     self:RefreshDisplay()
 end
 
-function RecipePanel:SetAcceptsStacksFromContainer(container)
+-- 按设备容器确定配方容量：格子数 + 是否需要按数量匹配（单格需求量超过格子数）
+function RecipePanel:SetCookerCapacity(container)
     if container and container.replica and container.replica.container then
         local rep = container.replica.container
 
@@ -517,16 +464,7 @@ function RecipePanel:SetAcceptsStacksFromContainer(container)
         if container.prefab == "lj_alchemy_furnace" then
             self._max_slots = 4
         end
-
-        if rep.AcceptsStacks then
-            self._accepts_stacks = rep:AcceptsStacks()
-        elseif rep.acceptsstacks ~= nil then
-            self._accepts_stacks = rep.acceptsstacks
-        else
-            self._accepts_stacks = false
-        end
     else
-        self._accepts_stacks = false
         self._max_slots = 4
     end
 

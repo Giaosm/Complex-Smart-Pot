@@ -8,11 +8,6 @@ local Logger = require("debug/logger")
 local PanelManager = require("ui/recipe_panel_manager")
 local GetStackSize = require("utils/getstacksize")
 
-local RANGE_DEFAULT = 30
-local RANGE_MIN = 5
-local RANGE_MAX = 99
-local NORMAL_MODE_RANGE = 10
-
 -- 烹饪确认与重试：点击后最多等 1 秒确认，未确认则重试，最多 3 次
 local MAX_COOK_ATTEMPTS = 3
 local COOK_CONFIRM_TIMEOUT = 1
@@ -567,23 +562,14 @@ local AutoCook = Class(function(self, panel, range_init, auto_cook_source)
     self._panel = panel
     self._memory = nil
     self._active_recipe = nil
-    self._range_search = range_init or RANGE_DEFAULT
+    -- 范围由配置决定（config_manager 已收敛到 4-96，4 = 1 格），8 只在配置缺失时兜底
+    self._range_search = range_init or 8
     self._auto_cook_source = auto_cook_source or "inv"
     self._task_queue = GetSharedTaskQueue()
 end)
 
 function AutoCook:SetStewerFn(prefab, fn)
     Action.SetStewerFn(prefab, fn)
-end
-
-function AutoCook:GetRangeSearch()
-    return self._range_search
-end
-
-function AutoCook:SetRangeSearch(v)
-    self._range_search = math.clamp(v, RANGE_MIN, RANGE_MAX)
-    MemoryStore.SetRangeSearch(self._range_search)
-    MemoryStore.Save()
 end
 
 function AutoCook:SaveMemory(ingredients, use_quantity)
@@ -809,7 +795,7 @@ function AutoCook:QuickCookWithIngredients(recipe_name, ingredients)
 end
 
 -- 普通模式：不保存配方记忆，直接按传入食材烹饪
--- multi_pot 为 true 时多锅联动（范围固定 10），否则只烹饪当前设备
+-- multi_pot 为 true 时多锅联动，搜索范围由配置「自动做饭搜索范围」决定，否则只烹饪当前设备
 function AutoCook:CookWithIngredients(recipe_name, ingredients, multi_pot)
     local current_container = AcquireCookContainer(self)
     if not current_container then
@@ -827,7 +813,7 @@ function AutoCook:CookWithIngredients(recipe_name, ingredients, multi_pot)
     if current_container.prefab == "lj_alchemy_furnace" then
         multi_pot = false
     end
-    local range = multi_pot and NORMAL_MODE_RANGE or nil
+    local range = multi_pot and self._range_search or nil
     local target = nil
     if not multi_pot then
         target = current_container

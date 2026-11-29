@@ -48,7 +48,7 @@ function CraftSection.Update(popup, section, recipe_item)
 
     local combos = popup._get_craftable_fn(recipe_item)
     local combo_count = combos and #combos or 0
-    local max_render = Config.GetMaxRenderCombos()
+    local max_render = Config.max_render_combos
     if max_render > 0 and combo_count > max_render then
         local sliced = {}
         for i = 1, max_render do sliced[i] = combos[i] end

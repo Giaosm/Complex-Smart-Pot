@@ -2,47 +2,24 @@
 local cooking = require("cooking")
 local INGREDIENT_ALIASES = require("data/ingredient_aliases")
 local ComboMatcher = require("data/combo_matcher")
-local Config = require("config/config_manager")
 local Logger = require("debug/logger")
+local Lru = require("utils/lru_cache")
+local TagSum = require("data/ingredient_tag_sum")
 
-local CACHE_MAX = Config.GetCacheMax()
-local _possible_cache = {}
-local _cache_keys = {}  -- LRU 顺序，最新在末尾
+local _possible_cache = Lru.new()
 
+-- 空表视为未命中：调用方拿 nil 会重新计算，避免把"没有可做料理"当成结果长期占坑
 local function CacheGet(key)
-    local cached = _possible_cache[key]
-    if cached then
-        return next(cached) and cached or nil
-    end
-    return nil
+    local cached = _possible_cache:Get(key)
+    return cached and next(cached) and cached or nil
 end
 
 local function CacheSet(key, value)
-    if _possible_cache[key] == nil then
-        table.insert(_cache_keys, key)
-        if #_cache_keys > CACHE_MAX then
-            local old = table.remove(_cache_keys, 1)
-            _possible_cache[old] = nil
-        end
-    end
-    _possible_cache[key] = value
+    _possible_cache:Set(key, value)
 end
 
 local function BuildNamesTags(prefab_list, ingredients)
-    ingredients = ingredients or cooking.ingredients
-    local names = {}
-    local tags = {}
-    for _, prefab in ipairs(prefab_list) do
-        names[prefab] = (names[prefab] or 0) + 1
-        local ingredient_name = INGREDIENT_ALIASES[prefab] or prefab
-        local data = ingredients[ingredient_name]
-        if data ~= nil and data.tags ~= nil then
-            for tag, val in pairs(data.tags) do
-                tags[tag] = (tags[tag] or 0) + val
-            end
-        end
-    end
-    return names, tags
+    return TagSum.NamesTags(TagSum.CountsFromList(prefab_list), INGREDIENT_ALIASES, ingredients or cooking.ingredients)
 end
 
 -- 汇总某个替代材料组当前已满足的数量
@@ -229,13 +206,10 @@ local function _CheckMinRequirements(reqs, resolved, tags, remaining_slots, max_
     return true
 end
 
-local Matcher = {
-    BuildNamesTags = BuildNamesTags,
-}
+local Matcher = {}
 
 function Matcher.ClearCache()
-    _possible_cache = {}
-    _cache_keys = {}
+    _possible_cache:Clear()
 end
 
 function Matcher.GetPossibleRecipes(db, prefab_list, ingredients, max_slots, max_tag_values, counts, use_quantity_matching)
@@ -281,21 +255,12 @@ function Matcher.GetPossibleRecipes(db, prefab_list, ingredients, max_slots, max
     else
         remaining_slots = max_slots - #prefab_list
     end
-    local names, tags = BuildNamesTags(prefab_list, ingredients)
+    -- 有 counts 时以 counts 为准：列表版本只能表达"每格 1 份"，堆叠设备要靠 counts 带真实份数
+    local names, tags
     if counts then
-        for name, count in pairs(counts) do
-            names[name] = count
-        end
-        tags = {}
-        for name, count in pairs(names) do
-            local ing_name = INGREDIENT_ALIASES[name] or name
-            local data = ingredients[ing_name]
-            if data and data.tags then
-                for tag, val in pairs(data.tags) do
-                    tags[tag] = (tags[tag] or 0) + val * count
-                end
-            end
-        end
+        names, tags = TagSum.NamesTags(counts, INGREDIENT_ALIASES, ingredients)
+    else
+        names, tags = BuildNamesTags(prefab_list, ingredients)
     end
 
     local resolved = {}

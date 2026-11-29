@@ -2,32 +2,22 @@
 local cooking = require("cooking")
 local ComboMatcher = require("data/combo_matcher")
 local Logger = require("debug/logger")
-local Config = require("config/config_manager")
+local Lru = require("utils/lru_cache")
+local TagSum = require("data/ingredient_tag_sum")
 
 local CheckRecipeByCounts = ComboMatcher.CheckRecipeByCounts
 
-local CACHE_MAX = Config.GetCacheMax()
-local NEGATIVE = false  -- 负缓存哨兵：不可制作也缓存
-local _combo_cache = {}
-local _cache_keys = {}
+-- 负缓存哨兵：不可制作也缓存，避免反复回溯
+local NEGATIVE = false
+local _combo_cache = Lru.new()
 
 local function CacheGet(key)
-    local cached = _combo_cache[key]
-    if cached ~= nil then
-        return cached ~= NEGATIVE and cached or nil
-    end
-    return nil
+    local cached = _combo_cache:Get(key)
+    return cached ~= NEGATIVE and cached or nil
 end
 
 local function CacheSet(key, value)
-    if _combo_cache[key] == nil then
-        table.insert(_cache_keys, key)
-        if #_cache_keys > CACHE_MAX then
-            local old = table.remove(_cache_keys, 1)
-            _combo_cache[old] = nil
-        end
-    end
-    _combo_cache[key] = value or NEGATIVE
+    _combo_cache:Set(key, value or NEGATIVE)
 end
 
 -- 构建组合缓存 key（料理 + bag + pot + raw_bag + 数量匹配标志 + 环境指纹）
@@ -47,25 +37,6 @@ local function BuildComboCacheKey(recipe_item, bag_counts, pot_counts, raw_bag_c
         end
     end
     return cache_key
-end
-
--- 从计数表构造 names/tags 供 recipe.test 使用
-local function BuildNamesTagsFromCounts(counts, ingredients, ingredient_aliases)
-    local names = {}
-    local tags = {}
-    for prefab, count in pairs(counts) do
-        if count > 0 then
-            names[prefab] = (names[prefab] or 0) + count
-            local ingredient_name = ingredient_aliases and ingredient_aliases[prefab] or prefab
-            local data = ingredients and ingredients[ingredient_name]
-            if data ~= nil and data.tags ~= nil then
-                for tag, val in pairs(data.tags) do
-                    tags[tag] = (tags[tag] or 0) + val * count
-                end
-            end
-        end
-    end
-    return names, tags
 end
 
 -- 验证计数表是否产出目标料理（含优先级判定）
@@ -218,7 +189,7 @@ local function BuildQuantityCombo(recipe_item, bag_counts, pot_counts, cooker, m
     local verify = {}
     for name, count in pairs(provided) do verify[name] = count end
     for name, count in pairs(chosen) do verify[name] = (verify[name] or 0) + count end
-    local names, tags = BuildNamesTagsFromCounts(verify, ingredients, ingredient_aliases)
+    local names, tags = TagSum.NamesTags(verify, ingredient_aliases, ingredients)
     if recipe_item.recipe_def ~= nil and recipe_item.recipe_def.test ~= nil then
         -- 用游戏原始 test 验证，并做优先级判定
         if not TestRecipeByCounts(cooker, recipe_item, sorted_defs, names, tags) then
@@ -254,8 +225,7 @@ end
 local ComboGen = {}
 
 function ComboGen.ClearCache()
-    _combo_cache = {}
-    _cache_keys = {}
+    _combo_cache:Clear()
 end
 
 function ComboGen.GetRecipeCraftableCombos(db, recipe_item, bag_counts, pot_counts, cooker, max_slots, use_quantity_matching, raw_bag_counts, sorted_defs)
@@ -265,7 +235,7 @@ function ComboGen.GetRecipeCraftableCombos(db, recipe_item, bag_counts, pot_coun
 
     -- 用 (料理 + bag + pot + raw_bag + 数量匹配标志 + 环境指纹) 做缓存 key
     local cache_key = BuildComboCacheKey(recipe_item, bag_counts, pot_counts, raw_bag_counts, use_quantity_matching)
-    if _combo_cache[cache_key] ~= nil then
+    if _combo_cache:Get(cache_key) ~= nil then
         return CacheGet(cache_key)
     end
 

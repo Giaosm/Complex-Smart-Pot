@@ -1,94 +1,51 @@
 -- 组合匹配：给定食材计数，回溯遍历所有组合找到能做的最高优先级料理
 local cooking = require("cooking")
-local Config = require("config/config_manager")
 local Logger = require("debug/logger")
 local Collector = require("data/recipe_data_collector")
+local Lru = require("utils/lru_cache")
+local Set = require("utils/set_util")
+local TagSum = require("data/ingredient_tag_sum")
 
 local ComboMatcher = {}
 
-local CACHE_MAX = Config.GetCacheMax()
-local _match_cache = {}
-local _cache_keys = {}  -- LRU 顺序，最新的在末尾
-
--- 组合→料理映射缓存：供组合路径复用，避免重复枚举
--- 值：{ combos = { [组合串] = { [prefab] = priority, ... }, ... }, complete = bool }
+-- 四类缓存分开：普通料理结果跨环境复用；环境料理结果随季节/月相变化，按环境指纹单独缓存，
+-- 环境变化时只重算环境料理部分（量小）。映射缓存值：
+-- { combos = { [组合串] = { [prefab] = priority, ... }, ... }, complete = bool }
 -- complete=false 表示部分结果（面板被打断时写入），命中后需续算补齐
-local _combo_map_cache = {}
-local _map_cache_keys = {}  -- LRU 顺序，最新的在末尾
-
--- 环境料理专用缓存：普通料理结果跨环境复用（无指纹缓存）；
--- 环境料理结果随季节/月相变化，需按环境指纹单独缓存，环境变化时只重算环境料理部分（量小）。
-local _env_match_cache = {}
-local _env_match_keys = {}
-local _env_map_cache = {}
-local _env_map_keys = {}
+local _match_cache = Lru.new()
+local _combo_map_cache = Lru.new()
+local _env_match_cache = Lru.new()
+local _env_map_cache = Lru.new()
 
 -- ============ 缓存统计（调试用） ============
--- 统计组合映射缓存的"组合条目数"，用于输出"组合缓存 / 本次新增 / 命中率"
-local _combo_count = 0
-
--- 实时统计当前缓存中的组合总数
-local function _UpdateMapComboStats()
-    local total = 0
-    for _, entry in pairs(_combo_map_cache) do
-        for _ in pairs(entry.combos or {}) do
-            total = total + 1
-        end
-    end
-    _combo_count = total
-end
-
--- 上次输出统计时的组合总数（用于计算"本次新增"）
+-- 上次输出统计时的组合总数（用于计算"本次新增"）；总数只在打日志时统计，避免每次写入全表扫描
 local _last_stats_combo_count = 0
 
+-- 返回 (文案, 当前组合总数)
 local function _MapSummary()
+    local combos = 0
+    _combo_map_cache:Each(function(_, entry)
+        for _ in pairs(entry.combos or {}) do
+            combos = combos + 1
+        end
+    end)
     -- "新增" = 自上次统计以来新增的组合数（本次增量，非累计）
-    local added_this = _combo_count - _last_stats_combo_count
+    local added_this = combos - _last_stats_combo_count
     if added_this < 0 then added_this = 0 end
     -- "命中率" = 按组合算：本次涉及的组合中，命中缓存（无需新算）的占比
-    -- 即 (当前组合总数 - 本次新增) / 当前组合总数
     local rate = 0
-    if _combo_count > 0 then
-        rate = (_combo_count - added_this) / _combo_count * 100
+    if combos > 0 then
+        rate = (combos - added_this) / combos * 100
     end
-    return string.format("组合缓存:%d 新增:%d 命中:%.1f%%",
-        _combo_count, added_this, rate)
+    return string.format("组合缓存:%d 新增:%d 命中:%.1f%%", combos, added_this, rate), combos
 end
 
 function ComboMatcher.LogCacheStats()
     if not Logger.IsEnabled() then return end
-    local line = "[智能锅][缓存] 映射:" .. _MapSummary()
+    local line, combos = _MapSummary()
     -- 输出前更新基准，供下次计算"本次新增"
-    _last_stats_combo_count = _combo_count
-    print(line)
-end
-
-local function MapCacheGet(key)
-    return _combo_map_cache[key]
-end
-
-local function MapCacheSet(key, value)
-    if _combo_map_cache[key] == nil then
-        table.insert(_map_cache_keys, key)
-        if #_map_cache_keys > CACHE_MAX then
-            local old = table.remove(_map_cache_keys, 1)
-            _combo_map_cache[old] = nil
-        end
-    end
-    _combo_map_cache[key] = value
-    _UpdateMapComboStats()
-end
-
--- 写入 _match_cache 并维护 LRU 顺序（最新在末尾，超限淘汰表头最久未用）
-local function SetCache(key, value)
-    if _match_cache[key] == nil then
-        table.insert(_cache_keys, key)
-        if #_cache_keys > CACHE_MAX then
-            local old = table.remove(_cache_keys, 1)
-            _match_cache[old] = nil
-        end
-    end
-    _match_cache[key] = value
+    _last_stats_combo_count = combos
+    print("[智能锅][缓存] 映射:" .. line)
 end
 
 -- 从映射聚合出"能做的料理集合"：每个组合取最高优先级料理的并集
@@ -156,44 +113,6 @@ end
 local function BuildEnvCacheKey(bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots, use_quantity_matching)
     local plain = BuildCacheKey(bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots, use_quantity_matching, false)
     return plain .. "|" .. Logger.GetEnvFingerprintForDim("season+moon")
-end
-
-local function EnvSetCache(key, value)
-    if _env_match_cache[key] == nil then
-        table.insert(_env_match_keys, key)
-        if #_env_match_keys > CACHE_MAX then
-            local old = table.remove(_env_match_keys, 1)
-            _env_match_cache[old] = nil
-        end
-    end
-    _env_match_cache[key] = value
-end
-
-local function EnvMapCacheSet(key, value)
-    if _env_map_cache[key] == nil then
-        table.insert(_env_map_keys, key)
-        if #_env_map_keys > CACHE_MAX then
-            local old = table.remove(_env_map_keys, 1)
-            _env_map_cache[old] = nil
-        end
-    end
-    _env_map_cache[key] = value
-end
-
-local function BuildNamesTags(prefab_list, ingredient_aliases, ingredients)
-    local names = {}
-    local tags = {}
-    for _, prefab in ipairs(prefab_list) do
-        names[prefab] = (names[prefab] or 0) + 1
-        local ingredient_name = ingredient_aliases[prefab] or prefab
-        local data = ingredients[ingredient_name]
-        if data ~= nil and data.tags ~= nil then
-            for tag, val in pairs(data.tags) do
-                tags[tag] = (tags[tag] or 0) + val
-            end
-        end
-    end
-    return names, tags
 end
 
 -- 预过滤：料理所需食材类型在 bag/fixed/pot 中至少出现一种
@@ -549,7 +468,7 @@ local function MatchNonStacked(cooker, all_items, bag_counts, fixed_counts, cook
                     end
                 end
             end
-            local names, tags = BuildNamesTags(flat, ingredient_aliases, ingredients)
+            local names, tags = TagSum.NamesTags(TagSum.CountsFromList(flat), ingredient_aliases, ingredients)
             -- 普通料理与环境料理分流：普通料理结果可跨环境复用，环境料理结果需按维度指纹缓存
             local matched_plain = {}
             local matched_env = {}
@@ -683,27 +602,21 @@ function ComboMatcher.Match(cooker, all_items, bag_counts, fixed_counts, cooker_
     -- 查缓存：普通(无指纹) + 环境(带指纹)
     local plain_key = BuildCacheKey(bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots, use_quantity_matching, false)
     local env_key = BuildEnvCacheKey(bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots, use_quantity_matching)
-    local plain_cached = _match_cache[plain_key]
-    local env_cached = _env_match_cache[env_key]
+    local plain_cached = _match_cache:Get(plain_key)
+    local env_cached = _env_match_cache:Get(env_key)
 
     -- 普通命中但环境 miss（如环境变化）：仅补算环境料理，普通料理用缓存，避免重枚举
     if plain_cached and not env_cached and not use_quantity_matching then
         local _, _, result_env, env_combos_map = MatchNonStacked(cooker, all_items, bag_counts, fixed_counts, cooker_recipes, max_slots, ingredients, ingredient_aliases, pot_counts, nil, true)
-        EnvSetCache(env_key, result_env or {})
+        _env_match_cache:Set(env_key, result_env or {})
         if env_combos_map and next(env_combos_map) then
-            EnvMapCacheSet(env_key, { combos = env_combos_map, complete = true })
+            _env_map_cache:Set(env_key, { combos = env_combos_map, complete = true })
         end
-        local merged = {}
-        for k in pairs(plain_cached) do merged[k] = true end
-        for k in pairs(result_env or {}) do merged[k] = true end
-        return next(merged) and merged or nil
+        return Set.Union(plain_cached, result_env)
     end
 
     if plain_cached or env_cached then
-        local merged = {}
-        for k in pairs(plain_cached or {}) do merged[k] = true end
-        for k in pairs(env_cached or {}) do merged[k] = true end
-        return next(merged) and merged or nil
+        return Set.Union(plain_cached, env_cached)
     end
 
     local result, combos_map, result_env, env_combos_map
@@ -713,18 +626,15 @@ function ComboMatcher.Match(cooker, all_items, bag_counts, fixed_counts, cooker_
         result, combos_map, result_env, env_combos_map = MatchNonStacked(cooker, all_items, bag_counts, fixed_counts, cooker_recipes, max_slots, ingredients, ingredient_aliases, pot_counts)
     end
 
-    SetCache(plain_key, result or {})           -- 普通：无指纹缓存
-    EnvSetCache(env_key, result_env or {})      -- 环境：带指纹缓存
+    _match_cache:Set(plain_key, result or {})           -- 普通：无指纹缓存
+    _env_match_cache:Set(env_key, result_env or {})      -- 环境：带指纹缓存
     if not use_quantity_matching then
-        MapCacheSet(plain_key, { combos = combos_map or {}, complete = true })
-        EnvMapCacheSet(env_key, { combos = env_combos_map or {}, complete = true })
+        _combo_map_cache:Set(plain_key, { combos = combos_map or {}, complete = true })
+        _env_map_cache:Set(env_key, { combos = env_combos_map or {}, complete = true })
     end
     -- 返回普通 + 环境合并的可做料理集合
     if result_env and next(result_env) then
-        local merged = {}
-        for k in pairs(result or {}) do merged[k] = true end
-        for k in pairs(result_env) do merged[k] = true end
-        return next(merged) and merged or nil
+        return Set.Union(result, result_env)
     end
     return result
 end
@@ -740,13 +650,10 @@ function ComboMatcher.GetCachedMatch(bag_counts, fixed_counts, pot_counts, cooke
     -- 普通 + 环境都命中才合并返回；任一 miss（如环境变化）返回 nil，由上层补算
     local plain_key = BuildCacheKey(bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots, use_quantity_matching, false)
     local env_key = BuildEnvCacheKey(bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots, use_quantity_matching)
-    local plain_cached = _match_cache[plain_key]
-    local env_cached = _env_match_cache[env_key]
+    local plain_cached = _match_cache:Get(plain_key)
+    local env_cached = _env_match_cache:Get(env_key)
     if plain_cached and env_cached then
-        local merged = {}
-        for k in pairs(plain_cached) do merged[k] = true end
-        for k in pairs(env_cached) do merged[k] = true end
-        return next(merged) and merged or nil
+        return Set.Union(plain_cached, env_cached)
     end
     return nil
 end
@@ -759,9 +666,9 @@ function ComboMatcher.CacheMatch(result, bag_counts, fixed_counts, pot_counts, c
     local env_key = BuildEnvCacheKey(bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots, use_quantity_matching)
     -- result 仅在传入时写入（env_only 补算场景 result 为 nil，保留已有普通缓存）
     if result ~= nil then
-        SetCache(plain_key, result or {})
+        _match_cache:Set(plain_key, result or {})
     end
-    EnvSetCache(env_key, result_env or {})
+    _env_match_cache:Set(env_key, result_env or {})
     if combos_map ~= nil and combos_map ~= false and next(combos_map) then
         ComboMatcher.CacheCombosMap(combos_map, bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots, use_quantity_matching, complete, has_env)
     end
@@ -823,7 +730,7 @@ function MatchTask:Init(cooker, all_items, bag_counts, fixed_counts, cooker_reci
     local env_only = false
     if not use_quantity_matching then
         local plain_key = BuildCacheKey(bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots, use_quantity_matching, false)
-        local map_entry = _combo_map_cache[plain_key]
+        local map_entry = _combo_map_cache:Get(plain_key)
         env_only = map_entry ~= nil and map_entry.complete == true
     end
     self._env_only = env_only
@@ -964,8 +871,8 @@ function ComboMatcher.GetCachedCombosMap(bag_counts, fixed_counts, pot_counts, c
     if _BagEmpty(bag_counts) then return nil end
     local plain_key = BuildCacheKey(bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots, use_quantity_matching, false)
     local env_key = BuildEnvCacheKey(bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots, use_quantity_matching)
-    local plain = MapCacheGet(plain_key)
-    local env = _env_map_cache[env_key]
+    local plain = _combo_map_cache:Get(plain_key)
+    local env = _env_map_cache:Get(env_key)
     if not plain and not env then
         return nil
     end
@@ -986,11 +893,11 @@ function ComboMatcher.CacheCombosMap(combos_map, bag_counts, fixed_counts, pot_c
         return
     end
     local key = BuildCacheKey(bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots, use_quantity_matching, false)
-    local existing = _combo_map_cache[key]
+    local existing = _combo_map_cache:Get(key)
     if existing and existing.complete then
         return  -- 已有完整结果，不覆盖
     end
-    MapCacheSet(key, { combos = combos_map, complete = complete ~= false })
+    _combo_map_cache:Set(key, { combos = combos_map, complete = complete ~= false })
 end
 
 -- 写入环境组合映射缓存（带环境指纹 key）
@@ -1002,11 +909,11 @@ function ComboMatcher.CacheEnvCombosMap(env_combos_map, bag_counts, fixed_counts
         return
     end
     local key = BuildEnvCacheKey(bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots, use_quantity_matching)
-    local existing = _env_map_cache[key]
+    local existing = _env_map_cache:Get(key)
     if existing and existing.complete then
         return  -- 已有完整结果，不覆盖
     end
-    EnvMapCacheSet(key, { combos = env_combos_map, complete = complete ~= false })
+    _env_map_cache:Set(key, { combos = env_combos_map, complete = complete ~= false })
 end
 
 -- 从映射缓存还原"能做的料理集合"（每个组合取最高优先级）

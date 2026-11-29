@@ -75,14 +75,6 @@ function MemoryStore.GetOrCreatePanelPrefs()
     return d._panel_prefs
 end
 
-function MemoryStore.GetRangeSearch(default)
-    return Data()._range_search or default
-end
-
-function MemoryStore.SetRangeSearch(v)
-    Data()._range_search = v
-end
-
 function MemoryStore.GetActiveRecipe()
     return Data()._active_recipe
 end

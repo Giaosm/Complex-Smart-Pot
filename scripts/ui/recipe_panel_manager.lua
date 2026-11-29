@@ -92,19 +92,19 @@ function Manager.CreatePanel(hud, container, is_brewer)
         return nil
     end
 
-    local enable_backpack = Config.GetBackpackCheckMode()
-	local auto_cook_source = Config.GetAutoCookSource()
-	local auto_cook_mode = Config.GetAutoCookMode()
-	local select_mode = Config.GetSelectMode()
-	local debug_logging = Config.IsDebugLogging()
+    local enable_backpack = Config.enable_backpack_check
+	local auto_cook_source = Config.enable_auto_cook
+	local auto_cook_mode = Config.auto_cook_mode
+	local select_mode = Config.recipe_select_behavior
 	local panel_prefs = MemoryStore.GetOrCreatePanelPrefs()
 
+	-- 两种模式的搜索范围都由配置页的「自动做饭搜索范围」决定
 	local range_init = nil
-	if auto_cook_source ~= "off" and auto_cook_mode == "memory" then
-		range_init = MemoryStore.GetRangeSearch(30)
+	if auto_cook_source ~= "off" then
+		range_init = Config.auto_cook_range
 	end
 
-	local panel = RecipePanel(Manager._cookbook_data, { strings = STRINGS, tuning = TUNING }, hud.owner, enable_backpack, auto_cook_source, auto_cook_mode, range_init, panel_prefs, select_mode, debug_logging)
+	local panel = RecipePanel(Manager._cookbook_data, { strings = STRINGS, tuning = TUNING }, hud.owner, enable_backpack, auto_cook_source, auto_cook_mode, range_init, panel_prefs, select_mode)
     parent:AddChild(panel)
     local pos = containerwidget:GetPosition()
     panel:SetPosition(pos.x + 100, pos.y)
@@ -113,7 +113,7 @@ function Manager.CreatePanel(hud, container, is_brewer)
     panel._on_request_close = function()
         Manager.DestroyPanel(container)
     end
-    panel:SetAcceptsStacksFromContainer(container)
+    panel:SetCookerCapacity(container)
     panel:StartMonitor(container)
 
     if auto_cook_source ~= "off" and panel._auto_cook and panel._auto_cook_mode == "memory" then
@@ -152,6 +152,15 @@ function Manager.CreatePanel(hud, container, is_brewer)
     end
 
     Manager._panels[container] = panel
+
+    -- 容器被拆/被砸时不会走 CloseContainer，靠 onremove 兜底回收，否则 _panels 会一直钉住已销毁的容器
+    if not container._csp_panel_cleanup then
+        container._csp_panel_cleanup = true
+        container:ListenForEvent("onremove", function()
+            Manager.DestroyPanel(container)
+        end)
+    end
+
     return panel
 end
 
@@ -194,13 +203,17 @@ end
 
 -- 外部容器内容变化时通知所有面板刷新「可做」检测（防抖）
 function Manager.NotifyAll()
-    if Manager._notify_debounce_task then return end
+    -- 防抖任务挂在 ThePlayer 上；换世界后旧任务随旧玩家消失，句柄要按玩家失效，否则永远不再刷新
+    if Manager._notify_debounce_task and Manager._notify_debounce_player == ThePlayer then return end
+    Manager._notify_debounce_task = nil
     if not ThePlayer then
         _RefreshAllPanels()
         return
     end
+    Manager._notify_debounce_player = ThePlayer
     Manager._notify_debounce_task = ThePlayer:DoTaskInTime(0.15, function()
         Manager._notify_debounce_task = nil
+        Manager._notify_debounce_player = nil
         _RefreshAllPanels()
     end)
 end
@@ -213,12 +226,21 @@ function Manager.BindExtContainer(container)
         Manager.NotifyAll()
     end
 
-    container:RemoveEventCallback("itemget", cb)
-    container:ListenForEvent("itemget", cb)
-    container:RemoveEventCallback("itemlose", cb)
-    container:ListenForEvent("itemlose", cb)
+    -- 容器被销毁时把模块表里的条目清掉（实体自身的监听会随实体一起被清）
+    -- onremove 闭包要存下来，Unbind 时才能移除，否则反复开关同一容器会不断叠加监听
+    local on_remove
+    on_remove = function()
+        container:RemoveEventCallback("itemget", cb)
+        container:RemoveEventCallback("itemlose", cb)
+        container:RemoveEventCallback("onremove", on_remove)
+        Manager._ext_container_listeners[container] = nil
+    end
 
-    Manager._ext_container_listeners[container] = {cb = cb}
+    container:ListenForEvent("itemget", cb)
+    container:ListenForEvent("itemlose", cb)
+    container:ListenForEvent("onremove", on_remove)
+
+    Manager._ext_container_listeners[container] = { cb = cb, on_remove = on_remove }
 end
 
 function Manager.UnbindExtContainer(container)
@@ -226,6 +248,7 @@ function Manager.UnbindExtContainer(container)
     if not entry then return end
     container:RemoveEventCallback("itemget", entry.cb)
     container:RemoveEventCallback("itemlose", entry.cb)
+    container:RemoveEventCallback("onremove", entry.on_remove)
     Manager._ext_container_listeners[container] = nil
 end
 

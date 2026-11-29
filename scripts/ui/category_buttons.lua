@@ -53,7 +53,6 @@ end)
 
 -- 刷新分类高亮
 function CategoryButtons:SetCurrent(id)
-    self._current = id
     for _, entry in ipairs(self._cat_btns) do
         if entry.id == id then
             entry.btn.image:SetTexture("images/global_redux.xml", "button_carny_square_hover.tex")

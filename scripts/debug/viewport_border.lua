@@ -12,7 +12,7 @@ local function makeLine(parent, x, y, w, h, r, g, b, a)
 end
 
 local function AddViewportBorder(parent, x, y, w, h)
-    if not Config.ShowViewportBorder() then return end
+    if not Config.show_viewport_border then return end
     local border = parent:AddChild(Widget("viewport_border"))
     border:MoveToFront()
     makeLine(border, x + w / 2, y + h, w, 1, 0.5, 0.4, 0.3, 0.5)

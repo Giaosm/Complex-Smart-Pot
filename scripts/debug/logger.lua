@@ -4,22 +4,22 @@ local Config = require("config/config_manager")
 local Logger = {}
 
 function Logger.IsEnabled()
-    return Config.IsDebugLogging()
+    return Config.enable_debug_logging
 end
 
 function Logger.Log(...)
-    if not Config.IsDebugLogging() then return end
+    if not Config.enable_debug_logging then return end
     print(...)
 end
 
 function Logger.Logf(fmt, ...)
-    if not Config.IsDebugLogging() then return end
+    if not Config.enable_debug_logging then return end
     print(string.format(fmt, ...))
 end
 
 -- 惰性日志：仅调试开启时执行 fn 求值
 function Logger.LogLazy(fn)
-    if not Config.IsDebugLogging() then return end
+    if not Config.enable_debug_logging then return end
     print(fn())
 end
 
@@ -117,7 +117,7 @@ local _EVENT_NAMES = {
 
 -- 输出当日季节、月相、节日活动
 function Logger.LogWorldContext()
-    if not Config.IsDebugLogging() then return end
+    if not Config.enable_debug_logging then return end
 
     local season_str = _SEASON_NAMES[GetCurrentSeason()] or tostring(GetCurrentSeason() or "未知")
     local moon_str = _MOON_PHASE_NAMES[GetCurrentMoonPhase()] or tostring(GetCurrentMoonPhase() or "未知")
@@ -134,7 +134,7 @@ end
 
 -- 扫描结果：食材计数列表
 function Logger.LogScanResult(max_slots, use_quantity_matching, mode, bag_counts)
-    if not Config.IsDebugLogging() then return end
+    if not Config.enable_debug_logging then return end
     local items = {}
     for k, v in pairs(bag_counts) do table.insert(items, k .. "=" .. v) end
     table.sort(items)
@@ -145,7 +145,7 @@ end
 
 -- 可做料理列表
 function Logger.LogMatchResult(recipes)
-    if not Config.IsDebugLogging() then return end
+    if not Config.enable_debug_logging then return end
     if recipes then
         local rec = {}
         for k, _ in pairs(recipes) do table.insert(rec, k) end

@@ -1,9 +1,7 @@
 -- 烹饪动作执行：动作收集、模拟点击、开关容器、烹饪按钮触发
 -- 同时持有 StewerFn 注册表（各类设备的烹饪按钮原始函数，由 modmain 在包装前登记）
 
-local function PlayerInv()
-    return ThePlayer and ThePlayer.replica and ThePlayer.replica.inventory
-end
+local PlayerInv = require("utils/player_inv")
 
 local function HasActiveItem()
     local inv = PlayerInv()
@@ -190,7 +188,6 @@ local function GetStewerFn(prefab)
 end
 
 return {
-    PlayerInv = PlayerInv,
     HasActiveItem = HasActiveItem,
     ReturnActiveItem = ReturnActiveItem,
     GetTargetActions = GetTargetActions,

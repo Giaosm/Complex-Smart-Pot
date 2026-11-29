@@ -2,9 +2,23 @@
 -- 注意：两种用途在各来源模式下的语义已尽量对齐（"inv" 仅扫描物品栏本身，不含背包与外部容器）。
 local cooking = require("cooking")
 local GetStackSize = require("utils/getstacksize")
+local PlayerInv = require("utils/player_inv")
 
-local function PlayerInv()
-    return ThePlayer and ThePlayer.replica and ThePlayer.replica.inventory
+-- 「冰箱+盐盒」两类来源模式共用同一判定
+local FRIDGE_PREFABS = { icebox = true, saltbox = true }
+local function IsFridge(inst)
+    return inst ~= nil and FRIDGE_PREFABS[inst.prefab] == true
+end
+
+-- 把某容器里的非空格子追加到槽位列表（三处扫描共用）
+local function CollectSlots(slots, cont_inst, container)
+    if container == nil then return end
+    for i = 1, container:GetNumSlots() do
+        local item = container:GetItemInSlot(i)
+        if item then
+            table.insert(slots, { slot = i, cont = cont_inst, item = item })
+        end
+    end
 end
 
 local Scanner = {}
@@ -42,10 +56,8 @@ function Scanner.CountIngredientsForMode(player_inst, mode, max_per_type, device
     end
 
     local active_item = inv:GetActiveItem()
-    if active_item and active_item.prefab and device_ingredients and device_ingredients[active_item.prefab] then
-        local count = GetStackSize(active_item)
-        bag_counts[active_item.prefab] = math.min((bag_counts[active_item.prefab] or 0) + count, max_per_type)
-        raw_counts[active_item.prefab] = (raw_counts[active_item.prefab] or 0) + count
+    if active_item then
+        Scanner.CountIngredients({ active_item }, max_per_type, device_ingredients, bag_counts, raw_counts)
     end
 
     local open_containers = inv:GetOpenContainers() or {}
@@ -54,7 +66,7 @@ function Scanner.CountIngredientsForMode(player_inst, mode, max_per_type, device
             local container = container_inst.replica and container_inst.replica.container
             if container then
                 local is_backpack = container_inst:HasTag("INLIMBO")
-                local is_fridge = container_inst.prefab == "icebox" or container_inst.prefab == "saltbox"
+                local is_fridge = IsFridge(container_inst)
 
                 local should_scan = false
                 if mode == "backpack_and_inv" then
@@ -79,29 +91,8 @@ end
 
 local function ShouldScanContainer(container_inst, source)
     if source == "inv" then return false end
-    local is_fridge = container_inst.prefab == "icebox" or container_inst.prefab == "saltbox"
-    if source == "fridge" or source == "fridge_and_inv" then return is_fridge end
+    if source == "fridge" or source == "fridge_and_inv" then return IsFridge(container_inst) end
     return true
-end
-
-local function GetOpenContainerSlots(inv, source)
-    local slots = {}
-    local backpack = inv:GetEquippedItem(EQUIPSLOTS.BODY)
-    local open_conts = inv:GetOpenContainers() or {}
-    for cont_inst, _ in pairs(open_conts) do
-        if cont_inst ~= backpack and ShouldScanContainer(cont_inst, source) then
-            local container = cont_inst.replica and cont_inst.replica.container
-            if container then
-                for i = 1, container:GetNumSlots() do
-                    local item = container:GetItemInSlot(i)
-                    if item then
-                        table.insert(slots, { slot = i, cont = cont_inst, item = item })
-                    end
-                end
-            end
-        end
-    end
-    return slots
 end
 
 function Scanner.GetSlotsFromAll(source)
@@ -112,32 +103,23 @@ function Scanner.GetSlotsFromAll(source)
     if not inv then return slots end
 
     if source ~= "inv" then
-        local open_slots = GetOpenContainerSlots(inv, source)
-        for _, s in ipairs(open_slots) do table.insert(slots, s) end
+        local backpack = inv:GetEquippedItem(EQUIPSLOTS.BODY)
+        for cont_inst in pairs(inv:GetOpenContainers() or {}) do
+            if cont_inst ~= backpack and ShouldScanContainer(cont_inst, source) then
+                CollectSlots(slots, cont_inst, cont_inst.replica and cont_inst.replica.container)
+            end
+        end
     end
 
     if source ~= "inv" and source ~= "fridge" then
         local backpack = inv:GetEquippedItem(EQUIPSLOTS.BODY)
         if backpack then
-            local bp_cont = backpack.replica and backpack.replica.container
-            if bp_cont then
-                for i = 1, bp_cont:GetNumSlots() do
-                    local item = bp_cont:GetItemInSlot(i)
-                    if item then
-                        table.insert(slots, { slot = i, cont = backpack, item = item })
-                    end
-                end
-            end
+            CollectSlots(slots, backpack, backpack.replica and backpack.replica.container)
         end
     end
 
     if source ~= "fridge" then
-        for i = 1, inv:GetNumSlots() do
-            local item = inv:GetItemInSlot(i)
-            if item then
-                table.insert(slots, { slot = i, cont = ThePlayer, item = item })
-            end
-        end
+        CollectSlots(slots, ThePlayer, inv)
     end
 
     return slots
