@@ -2,6 +2,7 @@
 local GetStackSize = require("utils/getstacksize")
 local Scanner = require("inventory/inventory_scanner")
 local PlayerInv = require("utils/player_inv")
+local TagSum = require("data/ingredient_tag_sum")
 
 local GetSlotsFromAll = Scanner.GetSlotsFromAll
 
@@ -72,17 +73,13 @@ end
 
 -- 需求清单归一化：支持 prefab 数组（每项 1 份）、{prefab = count} 数量表、数组内 {prefab=, count=}
 local function ToCounts(data)
-    local counts = {}
     if #data > 0 then
-        for _, p in ipairs(data) do
-            local name = type(p) == "table" and p.prefab or p
-            counts[name] = (counts[name] or 0) + (type(p) == "table" and p.count or 1)
-        end
-    else
-        for name, count in pairs(data) do
-            if type(name) == "string" then
-                counts[name] = count
-            end
+        return TagSum.CountsFromList(data)
+    end
+    local counts = {}
+    for name, count in pairs(data) do
+        if type(name) == "string" then
+            counts[name] = count
         end
     end
     return counts

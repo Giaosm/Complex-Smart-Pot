@@ -593,9 +593,8 @@ function AutoCook:SaveMemory(ingredients, use_quantity)
         return false
     end
     self._memory = { ingredients = ingredients, use_quantity = use_quantity }
-    if self._panel._pot_bar then
-        self._panel._pot_bar:UpdateSlots(ingredients, use_quantity)
-    end
+    -- 带上当前记忆页号：面板只在这一页就是当前显示页时才画 ghost
+    self._panel:UpdateMemoryPreview(ingredients, use_quantity, self:GetCurrentSlotIndex(self._active_recipe))
     Logger.Log("[智能锅] SaveMemory 成功")
     return true
 end
@@ -650,9 +649,7 @@ function AutoCook:SwitchToRecipe(recipe_name)
         self:SaveMemory(slot_data.ingredients, slot_data.use_quantity)
     else
         self._memory = nil
-        if self._panel._pot_bar then
-            self._panel._pot_bar:UpdateSlots(nil)
-        end
+        self._panel:UpdateMemoryPreview(nil)
     end
     self:_UpdatePotBarLabel()
     return slot_data ~= nil
@@ -681,22 +678,19 @@ function AutoCook:SwitchToRecipeSlot(recipe_name, slot_idx)
         return true
     end
     self._memory = nil
-    if self._panel._pot_bar then
-        self._panel._pot_bar:UpdateSlots(nil)
-    end
+    self._panel:UpdateMemoryPreview(nil)
     self:_UpdatePotBarLabel()
     return false
 end
 
 function AutoCook:_UpdatePotBarLabel()
-    if not self._panel._pot_bar then return end
     local name = self._active_recipe
     if not name then
-        self._panel._pot_bar:SetSlotLabel("1/" .. tostring(MemoryStore.SLOT_COUNT))
+        self._panel:SetMemoryLabel("1/" .. tostring(MemoryStore.SLOT_COUNT))
         return
     end
     local idx = self:GetCurrentSlotIndex(name)
-    self._panel._pot_bar:SetSlotLabel(tostring(idx) .. "/" .. tostring(MemoryStore.SLOT_COUNT))
+    self._panel:SetMemoryLabel(tostring(idx) .. "/" .. tostring(MemoryStore.SLOT_COUNT))
 end
 
 function AutoCook:GetActiveRecipeName()
@@ -707,13 +701,17 @@ end
 function AutoCook:ClearMemory()
     self._memory = nil
     self._active_recipe = nil
-    if self._panel._pot_bar then
-        self._panel._pot_bar:UpdateSlots(nil)
-    end
+    self._panel:UpdateMemoryPreview(nil)
     self:_UpdatePotBarLabel()
 end
 
 function AutoCook:QuickCook(recipe_name)
+    -- 必须先左键选中这道料理，右击才生效，避免没选中就误触自动做饭
+    if recipe_name == nil or recipe_name ~= self._panel._pending_recipe_name then
+        Say(STRINGS.CSP.QUICK_NOT_SELECTED)
+        return false
+    end
+
     local current_container = AcquireCookContainer(self)
     if not current_container then
         return false

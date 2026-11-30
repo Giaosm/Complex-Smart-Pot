@@ -2,7 +2,7 @@
 local isCh = locale and locale:match("^zh")
 
 name = isCh and "复杂智能锅" or "Complex Smart Pot"
-version = "1.2.2.3"
+version = "1.2.2.4"
 author = "哇唧唧哇"
 forumthread = ""
 dont_starve_compatible = false
@@ -15,10 +15,10 @@ icon = "modicon.tex"
 priority = 0
 
 description = isCh
-    and [[1、记忆模式下，料理图标可以右击
-2、料理名字后面的那个“圈”可以点击；开启“可做检测”后，里面的“烹饪”按钮可以左击/右击]]
-    or [[1. In Memory mode, dish icons can be right-clicked
-2. The circle after a dish name is clickable; with Craft Check on, the Cook button inside can be left/right-clicked]]
+    and [[1、记忆模式下，料理图标可以右击自动填充做饭
+2、开启“可做检测”后，点击料理名字后面的“圈”可以切换界面；里面的“烹饪”按钮可以左击/右击(普通模式下多锅联动)]]
+    or [[1. In Memory mode, right-click a dish icon to auto-fill and cook
+2. With Craft Check on, click the circle after a dish name to switch the panel; the Cook button inside can be left/right-clicked (right-click links multiple pots in Normal mode)]]
 
 local function Subtitle(name_cn, name_en)
     return {

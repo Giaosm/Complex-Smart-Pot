@@ -3,10 +3,12 @@
 local TagSum = {}
 
 -- 食材列表 → 计数表（同一 prefab 出现多次即多份）
+-- 列表项可以是 prefab 字符串，也可以是 { prefab = , count = }（按数量匹配的设备）
 function TagSum.CountsFromList(prefab_list)
     local counts = {}
-    for _, prefab in ipairs(prefab_list) do
-        counts[prefab] = (counts[prefab] or 0) + 1
+    for _, entry in ipairs(prefab_list) do
+        local prefab = type(entry) == "table" and entry.prefab or entry
+        counts[prefab] = (counts[prefab] or 0) + (type(entry) == "table" and entry.count or 1)
     end
     return counts
 end

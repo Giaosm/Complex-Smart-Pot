@@ -208,6 +208,7 @@ function RecipePanel:OnSlotChanged()
     end
     self._cached_pot_counts = counts
     self._backpack_dirty = true
+    self:RefreshMemoryOverlay()
     self:SetPotIngredients(prefabs, self._container)
 end
 end

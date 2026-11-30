@@ -28,6 +28,7 @@ local function OpenRecipe(panel, w)
         panel._on_dish_click(data.prefab)
         panel.scroll_list:RefreshView()
     end
+    if panel.RefreshDishIcon then panel:RefreshDishIcon() end
 end
 
 -- 关闭当前弹窗并清空选中
@@ -37,6 +38,7 @@ local function CloseRecipe(panel)
     if panel._on_dish_click then
         panel._on_dish_click(nil)
     end
+    if panel.RefreshDishIcon then panel:RefreshDishIcon() end
 end
 
 local function Create(panel)

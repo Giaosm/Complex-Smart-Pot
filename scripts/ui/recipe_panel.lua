@@ -1,7 +1,9 @@
--- 食谱面板：协调按钮列、料理列表、详情弹窗、预览条，负责容器监听、实时筛选、可做检测
+-- 食谱面板：协调按钮列、料理列表、详情弹窗、记忆叠加层，负责容器监听、实时筛选、可做检测
 local Widget         = require("widgets/widget")
 local RecipePopup    = require("ui/recipe_popup")
-local PotPreviewBar  = require("ui/pot_preview_bar")
+local MemoryPager    = require("ui/memory_pager")
+local SlotOverlay    = require("ui/memory_slot_overlay")
+local DishIcon       = require("ui/selected_dish_icon")
 local CategoryButtons = require("ui/category_buttons")
 local SortButtons    = require("ui/sort_buttons")
 local RecipeList     = require("ui/recipe_list")
@@ -118,21 +120,6 @@ local RecipePanel = Class(Widget, function(self, cookbook_data, env, player_inst
     self.scroll_list:SetPosition(L.LIST_X, 0)
 
     self._calc_hint = nil  -- 头顶计算提示（懒创建，见 _CreateCalcHint）
-
-    if self._enable_auto_cook and self._auto_cook_mode == "memory" then
-        self._pot_bar = self:AddChild(PotPreviewBar(function()
-            if self._pending_recipe_name then
-                local idx = self._auto_cook:GetCurrentSlotIndex(self._pending_recipe_name)
-                self._auto_cook:SwitchToRecipeSlot(self._pending_recipe_name, idx - 1)
-            end
-        end, function()
-            if self._pending_recipe_name then
-                local idx = self._auto_cook:GetCurrentSlotIndex(self._pending_recipe_name)
-                self._auto_cook:SwitchToRecipeSlot(self._pending_recipe_name, idx + 1)
-            end
-        end, self._use_quantity_matching))
-        self._pot_bar:SetPosition(L.LIST_X + L.LIST_WIDTH / 2 - self._pot_bar:GetBarWidth() / 2 - 3, L.LIST_TOP + 40 + self._pot_bar:GetBarHeight() / 2)
-    end
 
     self._recipe_popup = self:AddChild(RecipePopup(self._prefs, function(recipe_item)
         return self:GetCraftableCombinations(recipe_item)
@@ -446,7 +433,7 @@ function RecipePanel:ScrollToRecipe(prefab)
 end
 
 -- 按设备容器确定配方容量：格子数 + 是否需要按数量匹配（单格需求量超过格子数）
-function RecipePanel:SetCookerCapacity(container)
+function RecipePanel:SetCookerCapacity(container, containerwidget)
     if container and container.replica and container.replica.container then
         local rep = container.replica.container
 
@@ -494,6 +481,146 @@ function RecipePanel:SetCookerCapacity(container)
             end
             if self._use_quantity_matching then break end
         end
+    end
+
+    self:_EnsureMemoryUI(containerwidget)
+    -- 普通模式没有翻页器，但照样要显示当前选中料理的图标
+    self:_EnsureDishIcon(containerwidget)
+end
+
+-- 记忆模式 UI：翻页器贴在原版设备 UI 正上方，记忆食材以 ghost 画进原版格子
+function RecipePanel:_EnsureMemoryUI(cw)
+    if not self._enable_auto_cook or self._auto_cook_mode ~= "memory" then return end
+    if cw ~= nil then self._container_widget = cw end
+    cw = self._container_widget
+    if cw == nil or self._slot_overlay ~= nil then return end
+    -- 原版槽位可能还没建好，留到下次刷新再挂
+    if #(cw.inv or {}) == 0 then return end
+
+    self._memory_pager = cw:AddChild(MemoryPager(function()
+        if self._pending_recipe_name then
+            local idx = self._auto_cook:GetCurrentSlotIndex(self._pending_recipe_name)
+            self._auto_cook:SwitchToRecipeSlot(self._pending_recipe_name, idx - 1)
+        end
+    end, function()
+        if self._pending_recipe_name then
+            local idx = self._auto_cook:GetCurrentSlotIndex(self._pending_recipe_name)
+            self._auto_cook:SwitchToRecipeSlot(self._pending_recipe_name, idx + 1)
+        end
+    end))
+
+    self._memory_pager:SetPosition(0, self:_PagerY(cw))
+
+    self._slot_overlay = SlotOverlay.New(cw)
+
+    -- 有翻页器时，料理图标叠在翻页器上方
+    self:_EnsureDishIcon(cw)
+end
+
+-- 原版 UI 上方的竖排配件一律以「最高槽位中心」为基准，不互相参考
+function RecipePanel:_SlotTopY(cw)
+    local top = 0
+    for _, slot in ipairs(cw.inv or {}) do
+        local y = slot:GetPosition().y
+        if y > top then top = y end
+    end
+    return top
+end
+
+function RecipePanel:_PagerY(cw)
+    return self:_SlotTopY(cw) + 52
+end
+
+function RecipePanel:_DishIconY(cw)
+    return self:_SlotTopY(cw) + 52 + MemoryPager.HEIGHT / 2 + 6 + DishIcon.SIZE / 2
+end
+
+-- 当前选中料理的纯图标：同样以原版槽位为基准，普通模式无翻页器也落在同一列
+function RecipePanel:_EnsureDishIcon(cw)
+    if not self._enable_auto_cook then return end
+    if cw ~= nil then self._container_widget = cw end
+    cw = self._container_widget
+    if cw == nil or self._selected_dish_icon ~= nil then return end
+    if #(cw.inv or {}) == 0 then return end
+
+    self._selected_dish_icon = cw:AddChild(DishIcon())
+    self._selected_dish_icon:SetPosition(0, self:_DishIconY(cw))
+    self:RefreshDishIcon()
+end
+
+-- 图标显示「当前选中/打开的料理」：记忆模式看列表选中态，普通模式看打开的弹窗
+function RecipePanel:RefreshDishIcon()
+    if not self._selected_dish_icon then return end
+    local prefab = self._pending_recipe_name
+    if prefab == nil and self._active_popup_data ~= nil then
+        prefab = self._active_popup_data.prefab
+    end
+    self._selected_dish_icon:SetDish(prefab)
+end
+
+-- 列表选中态的唯一写入口：同步原版 UI 上方的料理图标
+function RecipePanel:SetPendingRecipe(prefab)
+    self._pending_recipe_name = prefab
+    self:RefreshDishIcon()
+end
+
+function RecipePanel:UpdateMemoryPreview(ingredients, use_quantity, slot_index)
+    self._preview_ingredients = ingredients
+    self._preview_use_quantity = use_quantity
+    self._preview_slot_index = slot_index
+    self:RefreshMemoryOverlay()
+end
+
+-- 格子内容变化后重画：槽空/占用状态会影响 ghost 是否显示
+function RecipePanel:RefreshMemoryOverlay()
+    if self._slot_overlay == nil then
+        self:_EnsureMemoryUI(nil)
+        if self._slot_overlay == nil then return end
+    end
+
+    local quantity_mode = self._preview_use_quantity
+    if quantity_mode == nil then
+        quantity_mode = self._use_quantity_matching
+    end
+
+    -- 三个条件同时满足才画 ghost：
+    -- 1) 玩家本次真的选中了料理（开锅时自动恢复的「上次料理」只给自动做饭用，不算选中）
+    -- 2) 预览数据就是「当前记忆页」存的那份（页号对得上）
+    -- 3) 该页确实存着这份记忆（拿存储里的对象做同一性校验）
+    local ingredients = nil
+    local recipe = self._pending_recipe_name
+    local auto = self._auto_cook
+    if recipe and auto and self._preview_ingredients and self._preview_slot_index then
+        local slot_data = auto:GetRecipeMemorySlot(recipe)
+        if slot_data
+            and slot_data.ingredients == self._preview_ingredients
+            and self._preview_slot_index == auto:GetCurrentSlotIndex(recipe) then
+            ingredients = self._preview_ingredients
+        end
+    end
+
+    self._slot_overlay:Update(ingredients, quantity_mode)
+end
+
+function RecipePanel:SetMemoryLabel(text)
+    if self._memory_pager then
+        self._memory_pager:SetLabel(text)
+    end
+end
+
+-- 面板先于容器销毁时，把挂在原版 UI 上的 ghost 与翻页器一起收掉
+function RecipePanel:DestroyMemoryUI()
+    if self._slot_overlay then
+        self._slot_overlay:Destroy()
+        self._slot_overlay = nil
+    end
+    if self._memory_pager then
+        self._memory_pager:Kill()
+        self._memory_pager = nil
+    end
+    if self._selected_dish_icon then
+        self._selected_dish_icon:Kill()
+        self._selected_dish_icon = nil
     end
 end
 

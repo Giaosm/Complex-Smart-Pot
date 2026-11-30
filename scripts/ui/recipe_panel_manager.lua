@@ -68,7 +68,7 @@ local function WrapCookButtonOnce(btn)
                         panel._auto_cook:SaveRecipeMemory(panel._pending_recipe_name, prefab_data)
                     end
                 end
-                panel._pending_recipe_name = nil
+                panel:SetPendingRecipe(nil)
             end
         end
         return orig_fn(ent, ...)
@@ -113,7 +113,7 @@ function Manager.CreatePanel(hud, container, is_brewer)
     panel._on_request_close = function()
         Manager.DestroyPanel(container)
     end
-    panel:SetCookerCapacity(container)
+    panel:SetCookerCapacity(container, containerwidget)
     panel:StartMonitor(container)
 
     if auto_cook_source ~= "off" and panel._auto_cook and panel._auto_cook_mode == "memory" then
@@ -124,7 +124,7 @@ function Manager.CreatePanel(hud, container, is_brewer)
         end
 
         panel._on_dish_click = function(recipe_name)
-            panel._pending_recipe_name = recipe_name
+            panel:SetPendingRecipe(recipe_name)
             if recipe_name and panel._cooker_recipes and panel._cooker_recipes[recipe_name] then
                 panel:SetAutoCookEnabled(true)
                 MemoryStore.SetActiveRecipe(recipe_name)
@@ -134,9 +134,7 @@ function Manager.CreatePanel(hud, container, is_brewer)
                 panel:SetAutoCookEnabled(false)
                 panel._auto_cook._memory = nil
                 panel._auto_cook._active_recipe = nil
-                if panel._pot_bar then
-                    panel._pot_bar:UpdateSlots(nil)
-                end
+                panel:UpdateMemoryPreview(nil)
                 panel._auto_cook:_UpdatePotBarLabel()
             end
         end
@@ -168,7 +166,8 @@ function Manager.DestroyPanel(container)
     local panel = Manager._panels[container]
     if panel ~= nil then
         panel:StopMonitor()
-        panel._pending_recipe_name = nil
+        panel:SetPendingRecipe(nil)
+        panel:DestroyMemoryUI()
         panel:Kill()
         Manager._panels[container] = nil
         MemoryStore.Save()
@@ -258,7 +257,7 @@ function Manager.ClearAllAutoCookMemory()
     if ThePlayer and ThePlayer.HUD then
         for _, panel in pairs(Manager._panels) do
             if panel and panel._auto_cook then
-                panel._pending_recipe_name = nil
+                panel:SetPendingRecipe(nil)
                 panel._auto_cook:ClearMemory()
             end
         end
