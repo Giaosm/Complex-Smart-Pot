@@ -63,10 +63,8 @@ function Logger.GetEnvironmentFingerprint()
 end
 
 -- 按环境维度计算指纹，供"单料理级"缓存按需纳入对应维度：
---   dim="season"      → 仅季节
---   dim="moon"        → 仅月相（满月/新月/其它）
---   dim="season+moon" → 季节 + 月相
---   dim=nil 或其它    → 返回 nil（表示不依赖环境，key 不纳入指纹）
+-- 季节维度只纳入季节；月相维度只纳入满月/新月/其它；两者组合时都纳入；
+-- 维度为空或其它值时返回 nil，表示不依赖环境、key 不纳入指纹
 function Logger.GetEnvFingerprintForDim(dim)
     if dim == nil then return nil end
     local moon_key = CurrentMoonKey()

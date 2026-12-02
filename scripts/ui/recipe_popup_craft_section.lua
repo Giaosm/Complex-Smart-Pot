@@ -2,10 +2,12 @@
 local ImageButton = require("widgets/imagebutton")
 local Text        = require("widgets/text")
 
-local Config = require "config/config_manager"
 local Logger = require("debug/logger")
 local ReqSection = require("ui/recipe_popup_req_section")
 local ResolveInventoryItemAssets = require "utils/resolveinventoryitemassets"
+
+-- 渲染固定行数：计算上限由玩家配置控制（见 config_manager 的 combo_calc_limit），展示侧固定只铺这么多行
+local RENDER_ROWS = 20
 
 local CraftSection = {}
 
@@ -35,16 +37,16 @@ function CraftSection.Update(popup, section, recipe_item)
         return nil
     end
 
-    local combos = popup._get_craftable_fn(recipe_item)
-    local combo_count = combos and #combos or 0
-    local max_render = Config.max_render_combos
-    if max_render > 0 and combo_count > max_render then
+    -- 第三个返回值是组合总数：行列表受候选上限约束，长度会小于真实总数
+    local combos, incomplete, total = popup._get_craftable_fn(recipe_item)
+    local combo_count = total or (combos and #combos or 0)
+    if combo_count > RENDER_ROWS then
         local sliced = {}
-        for i = 1, max_render do sliced[i] = combos[i] end
+        for i = 1, RENDER_ROWS do sliced[i] = combos[i] end
         combos = sliced
     end
     if combo_count == 0 then
-        return combo_count
+        return combo_count, incomplete
     end
 
     -- 使用与最低需求一致的尺寸：24px icon，26px 间距，36px 行高
@@ -173,7 +175,7 @@ function CraftSection.Update(popup, section, recipe_item)
     end
 
     ReqSection.ApplyScroll(section)
-    return combo_count
+    return combo_count, incomplete
 end
 
 return CraftSection

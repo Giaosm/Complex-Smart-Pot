@@ -29,7 +29,7 @@ local DEFAULTS = {
     enable_xd_compat = false,
     enable_water_compat = false,
     enable_lj_compat = false,
-    max_render_combos = 20,
+    combo_calc_limit = 2000,
     show_viewport_border = false,
     enable_debug_logging = false,
     enable_ui_drag = true,
@@ -60,7 +60,7 @@ function Config.Setup(raw)
     Config.enable_backpack_check = NormalizeSourceMode(Config.enable_backpack_check)
     Config.enable_auto_cook = NormalizeSourceMode(Config.enable_auto_cook)
     -- 数值配置收敛到合法区间
-    Config.max_render_combos = math.max(0, tonumber(Config.max_render_combos) or DEFAULTS.max_render_combos)
+    Config.combo_calc_limit = math.max(0, math.floor(tonumber(Config.combo_calc_limit) or DEFAULTS.combo_calc_limit))
     -- 4 = 1 格地皮（TILE_SCALE），96 = 24 格；与 modinfo 选项一致
     Config.auto_cook_range = math.clamp(tonumber(Config.auto_cook_range) or DEFAULTS.auto_cook_range, 4, 96)
     -- 布尔配置
@@ -69,11 +69,6 @@ function Config.Setup(raw)
     end
 
     return Config
-end
-
--- 控制台 SetMaxRenderCombos(n) 用；0 表示不限制
-function Config.SetMaxRenderCombos(n)
-    Config.max_render_combos = math.max(0, tonumber(n) or 0)
 end
 
 return Config

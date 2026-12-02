@@ -15,12 +15,8 @@ local SORT_STATE_ASC  = 2
 
 local SortButtons = Class(Widget, function(self, opts)
     Widget._ctor(self, "SortButtons")
-    -- opts = {
-    --   current_id    = 当前排序 id（nil 表示未排序）,
-    --   current_state = 当前排序状态,
-    --   start_y       = 第一个按钮的 y 坐标,
-    --   on_change     = fn(id, state),  -- 排序状态变化（id 可能为 nil）
-    -- }
+    -- opts 字段：current_id 当前排序 id（nil 表示未排序）、current_state 当前排序状态、
+    -- start_y 首个按钮的 y 坐标、on_change 排序变化回调（收到 id 与 state，id 可能为 nil）
     self._on_change = opts.on_change
     self._sort_id = opts.current_id
     self._sort_state = opts.current_state or SORT_STATE_NONE

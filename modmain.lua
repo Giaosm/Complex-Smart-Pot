@@ -27,7 +27,7 @@ Config.Setup({
     enable_xd_compat       = GetModConfigData("enable_xd_compat"),
     enable_water_compat    = GetModConfigData("enable_water_compat"),
     enable_lj_compat       = GetModConfigData("enable_lj_compat"),
-    max_render_combos      = GetModConfigData("max_render_combos"),
+    combo_calc_limit       = GetModConfigData("combo_calc_limit"),
     show_viewport_border   = GetModConfigData("show_viewport_border"),
     enable_debug_logging   = GetModConfigData("enable_debug_logging"),
     enable_ui_drag         = GetModConfigData("enable_ui_drag"),
@@ -95,12 +95,6 @@ local function InstallConsoleCommands()
     rawset(GLOBAL, "ClearAutoCookMemory", function()
         PanelManager.ClearAllAutoCookMemory()
         print(STRINGS.CSP.MEMORY_CLEARED)
-    end)
-
-    -- 设置「可做配方」最大渲染组合数
-    rawset(GLOBAL, "SetMaxRenderCombos", function(n)
-        Config.SetMaxRenderCombos(n)
-        print(STRINGS.CSP.COMBO_LIMIT_SET .. tostring(Config.max_render_combos))
     end)
 
     -- 重置烹饪锅UI位置（容器UI + 智能锅面板回到默认位置）

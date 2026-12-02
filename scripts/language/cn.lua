@@ -38,7 +38,6 @@ STRINGS.CSP.QUICK_NO_INGREDIENTS = "我没有足够的食材"
 STRINGS.CSP.LJ_FILLED           = "食材已放入，放好异火后即可开炉"
 
 STRINGS.CSP.MEMORY_CLEARED      = "复杂智能锅：所有自动烹饪记忆已清空"
-STRINGS.CSP.COMBO_LIMIT_SET     = "复杂智能锅：最大渲染组合数已设为 "
 STRINGS.CSP.POPUP_COOK_BTN      = "烹饪"
 STRINGS.CSP.CALCULATING         = "正在计算可做料理..."
 STRINGS.CSP.DRAG_TIP            = "右键拖拽移动窗口"

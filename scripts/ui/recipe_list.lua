@@ -35,6 +35,8 @@ end
 local function CloseRecipe(panel)
     panel._recipe_popup:Hide()
     panel._active_popup_data = nil
+    -- 全量档的组合结果不写缓存、只挂在该任务上，弹窗关闭后必须释放，避免大表常驻
+    if panel._ClearDishComboTask then panel:_ClearDishComboTask() end
     if panel._on_dish_click then
         panel._on_dish_click(nil)
     end

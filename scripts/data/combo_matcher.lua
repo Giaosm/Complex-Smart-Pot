@@ -1,5 +1,6 @@
 -- 组合匹配：给定食材计数，回溯遍历所有组合找到能做的最高优先级料理
 local cooking = require("cooking")
+local Config = require("config/config_manager")
 local Logger = require("debug/logger")
 local Collector = require("data/recipe_data_collector")
 local Lru = require("utils/lru_cache")
@@ -17,9 +18,9 @@ local _combo_map_cache = Lru.new()
 local _env_match_cache = Lru.new()
 local _env_map_cache = Lru.new()
 -- 单料理「全部可做组合」缓存（弹窗按需枚举）：key = 料理 + 背包/锅状态 + 设备 + 环境指纹
--- 单个料理的组合清单可能很大，条目数单独收紧，避免缓存占用过多内存
+-- 单条的大小由 combo_calc_limit 决定，条目数单独限制，避免缓存占用过多内存
 local _dish_combo_cache = Lru.new()
-_dish_combo_cache.max = 16
+_dish_combo_cache.max = 64
 
 -- ============ 缓存统计（调试用） ============
 -- 上次输出统计时的组合总数（用于计算"本次新增"）；总数只在打日志时统计，避免每次写入全表扫描
@@ -777,7 +778,17 @@ end
 
 -- ============ 单料理「全部可做组合」（弹窗按需枚举） ============
 
-local function BuildDishComboKey(item, bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots)
+-- 单次最多收集的组合数：由玩家配置决定（Config.combo_calc_limit，0 = 全量）
+-- 兜底 20000：基准脚本用桩配置，不会加载 config_manager
+local DEFAULT_CALC_LIMIT = 20000
+local function CalcLimit()
+    local n = Config.combo_calc_limit
+    if n == nil then return DEFAULT_CALC_LIMIT end
+    if n <= 0 then return math.huge end
+    return n
+end
+
+function ComboMatcher.BuildDishComboKey(item, bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots)
     local key = item.prefab .. "|" .. BuildCacheKey(bag_counts, fixed_counts, pot_counts,
         cooker_recipes, max_slots, false, false)
     if item.is_environment_locked then
@@ -787,24 +798,14 @@ local function BuildDishComboKey(item, bag_counts, fixed_counts, pot_counts, coo
     return key
 end
 
--- 枚举目标料理可产出的全部食材组合（含锅里已有料），供弹窗「可做配方」视图。
--- 与旧组合映射还原语义一致：目标料理必须是该组合的最高优先级产物。
--- 返回 { { "prefab", "prefab", ... }, ... }；无组合返回 nil。结果按 料理+背包/锅状态 缓存。
-function ComboMatcher.EnumDishCombos(cooker, all_items, target_item, bag_counts, fixed_counts,
-                                     cooker_recipes, max_slots, ingredients, ingredient_aliases, pot_counts)
-    if not target_item or not bag_counts or next(bag_counts) == nil then return nil end
-    fixed_counts = fixed_counts or {}
-    pot_counts = pot_counts or {}
-    ingredient_aliases = ingredient_aliases or {}
-    ingredients = ingredients or cooking.ingredients
-    max_slots = max_slots or 4
+-- 返回 (组合列表或 nil, 是否命中缓存, 是否被截断)
+function ComboMatcher.GetCachedDishCombos(key)
+    local entry = _dish_combo_cache:Get(key)
+    if entry == nil then return nil, false, false end
+    return entry.combos, true, entry.truncated == true
+end
 
-    local key = BuildDishComboKey(target_item, bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots)
-    local cached = _dish_combo_cache:Get(key)
-    if cached ~= nil then
-        return cached ~= false and cached or nil
-    end
-
+local function EnumOptions(bag_counts, fixed_counts, pot_counts, extra)
     local opts = {
         prefilter = function(item)
             return PrefilterRecipe(item, bag_counts, fixed_counts, pot_counts)
@@ -812,10 +813,109 @@ function ComboMatcher.EnumDishCombos(cooker, all_items, target_item, bag_counts,
         check_counts = CheckRecipeByCounts,
         env_dims_fn = Collector.IsEnvCombination,
     }
-    local combos = Feasibility.EnumCombos(cooker, all_items, target_item, bag_counts, fixed_counts,
-        cooker_recipes, max_slots, ingredients, ingredient_aliases, pot_counts, opts)
-    _dish_combo_cache:Set(key, combos or false)
+    if extra then
+        for k, v in pairs(extra) do opts[k] = v end
+    end
+    return opts
+end
+
+-- 两个入口共用的参数归一化 + 缓存 key
+local function PrepareDishEnum(target_item, bag_counts, fixed_counts, pot_counts,
+                               ingredient_aliases, ingredients, max_slots, cooker_recipes)
+    if not target_item or not bag_counts or next(bag_counts) == nil then return nil end
+    fixed_counts = fixed_counts or {}
+    pot_counts = pot_counts or {}
+    return {
+        key = ComboMatcher.BuildDishComboKey(target_item, bag_counts, fixed_counts, pot_counts,
+            cooker_recipes, max_slots or 4),
+        fixed_counts = fixed_counts,
+        pot_counts = pot_counts,
+        ingredient_aliases = ingredient_aliases or {},
+        ingredients = ingredients or cooking.ingredients,
+        max_slots = max_slots or 4,
+    }
+end
+
+-- 一次性枚举（基准/脚本用）：结果按 料理 + 背包/锅状态 缓存
+function ComboMatcher.EnumDishCombos(cooker, all_items, target_item, bag_counts, fixed_counts,
+                                     cooker_recipes, max_slots, ingredients, ingredient_aliases, pot_counts)
+    local p = PrepareDishEnum(target_item, bag_counts, fixed_counts, pot_counts,
+        ingredient_aliases, ingredients, max_slots, cooker_recipes)
+    if not p then return nil end
+
+    local cached, hit = ComboMatcher.GetCachedDishCombos(p.key)
+    if hit then return cached end
+
+    local combos = Feasibility.EnumCombos(cooker, all_items, target_item, bag_counts, p.fixed_counts,
+        cooker_recipes, p.max_slots, p.ingredients, p.ingredient_aliases, p.pot_counts,
+        EnumOptions(bag_counts, p.fixed_counts, p.pot_counts))
+    if combos ~= nil and #combos == 0 then combos = nil end
+    _dish_combo_cache:Set(p.key, { combos = combos, truncated = false })
     return combos
+end
+
+-- 分片枚举任务：每次 Step 只跑到时间预算就用 coroutine 交还，剩余部分由调用方按帧续跑。
+-- 完成（或达到配置的计算上限被截断）后写入缓存，避免重复计算。
+local DishComboTask = {}
+DishComboTask.__index = DishComboTask
+
+function DishComboTask:GetResult() return self._out end
+function DishComboTask:GetCount() return #self._out end
+function DishComboTask:IsDone() return self._done end
+function DishComboTask:IsTruncated() return self._truncated end
+
+function DishComboTask:Step(budget_ms)
+    if self._done then return true end
+    self._deadline = os.clock() * 1000 + (budget_ms or 3)
+    local ok, err = coroutine.resume(self._co)
+    if not ok then
+        Logger.Logf("[智能锅] 组合枚举异常: %s", tostring(err))
+        self._done = true
+    end
+    if self._done and not self._no_cache then
+        local list = #self._out > 0 and self._out or nil
+        _dish_combo_cache:Set(self.key, { combos = list, truncated = self._truncated })
+    end
+    return self._done
+end
+
+function ComboMatcher.CreateDishComboTask(cooker, all_items, target_item, bag_counts, fixed_counts,
+                                          cooker_recipes, max_slots, ingredients, ingredient_aliases, pot_counts)
+    local p = PrepareDishEnum(target_item, bag_counts, fixed_counts, pot_counts,
+        ingredient_aliases, ingredients, max_slots, cooker_recipes)
+    if not p then return nil end
+
+    local limit = CalcLimit()
+    local task = setmetatable({
+        key = p.key,
+        prefab = target_item.prefab,
+        _out = {},
+        _done = false,
+        _truncated = false,
+        _deadline = 0,
+        -- 全量档结果可能达数十万条，不写缓存：调用方须保留任务本身作为唯一副本
+        _no_cache = limit == math.huge,
+    }, DishComboTask)
+
+    local opts = EnumOptions(bag_counts, p.fixed_counts, p.pot_counts, {
+        out = task._out,
+        max_combos = limit,
+        yield_every = 64,
+        yield_fn = function()
+            if os.clock() * 1000 >= task._deadline then coroutine.yield() end
+        end,
+    })
+
+    task._co = coroutine.create(function()
+        local _, truncated = Feasibility.EnumCombos(cooker, all_items, target_item, bag_counts,
+            p.fixed_counts, cooker_recipes, p.max_slots, p.ingredients, p.ingredient_aliases,
+            p.pot_counts, opts)
+        task._truncated = truncated == true
+        task._done = true
+    end)
+    task._deadline = os.clock() * 1000
+    coroutine.resume(task._co)
+    return task
 end
 
 return ComboMatcher

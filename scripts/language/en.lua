@@ -38,7 +38,6 @@ STRINGS.CSP.QUICK_NO_INGREDIENTS = "I don't have enough ingredients"
 STRINGS.CSP.LJ_FILLED           = "Ingredients placed. Add a flame to start."
 
 STRINGS.CSP.MEMORY_CLEARED = "Auto-cook memory cleared"
-STRINGS.CSP.COMBO_LIMIT_SET = "Complex Smart Pot: Max render combos set to "
 STRINGS.CSP.POPUP_COOK_BTN = "Cook"
 STRINGS.CSP.CALCULATING = "Calculating craftable dishes..."
 STRINGS.CSP.DRAG_TIP = "Right-drag to move the window."

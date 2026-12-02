@@ -6,14 +6,9 @@ local L = require("ui/panel_layout")
 
 local CategoryButtons = Class(Widget, function(self, opts)
     Widget._ctor(self, "CategoryButtons")
-    -- opts = {
-    --   entries   = { { kind = "auto"|"cat"|"close", id =, label = }, ... },
-    --   current   = 当前分类 id,
-    --   start_y   = 第一个按钮的 y 坐标,
-    --   on_select = fn(id),   -- 分类点击
-    --   on_auto_cook = fn(),  -- 自动做饭点击
-    --   on_close  = fn(),     -- 关闭点击
-    -- }
+    -- opts 字段：entries 按钮项列表（kind 为 auto/cat/close，带 id 与 label）、
+    -- current 当前分类 id、start_y 首个按钮的 y 坐标，
+    -- 以及 on_select / on_auto_cook / on_close 三个点击回调
     self._on_select = opts.on_select
     self._cat_btns = {}
 

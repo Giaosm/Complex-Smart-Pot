@@ -100,6 +100,11 @@ local RecipePanel = Class(Widget, function(self, cookbook_data, env, player_inst
     self._preserve_scroll = false  -- 渐进显示期间保持滚动位置
     self._last_backpack_partial = nil  -- 上次显示的渐进结果快照（避免无变化刷屏）
     self._match_task_cache_info = nil  -- 缓存写入信息 {bag_counts, fixed_counts, pot_counts}
+    self._dish_combo_task = nil        -- 弹窗单个料理的组合分片枚举任务
+    self._dish_combo_step_scheduled = false
+    self._dish_combo_rows_task = nil   -- 行缓存：同一帧内重复取数时复用
+    self._dish_combo_rows_count = -1
+    self._dish_combo_rows = nil
 
 	if self._enable_auto_cook then
         self._auto_cook = GetAutoCook()(self, range_init, self._auto_cook_source)

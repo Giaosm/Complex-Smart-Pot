@@ -2,7 +2,7 @@
 local isCh = locale and locale:match("^zh")
 
 name = isCh and "复杂智能锅" or "Complex Smart Pot"
-version = "1.2.2.4"
+version = "1.2.3.0"
 author = "哇唧唧哇"
 forumthread = ""
 dont_starve_compatible = false
@@ -205,18 +205,23 @@ configuration_options = {
         default = true,
     },
     {
-        name = "max_render_combos",
-        label = isCh and "可做配方最大渲染" or "Max Craft View",
-        hover = isCh and "可做配方视图中每个料理最多渲染的配方组合数量\n控制台输入SetMaxRenderCombos(0)可调整最大渲染组合数量,“0”表示全部"
-            or "Max recipe combos to render per dish in craft view\nConsole: SetMaxRenderCombos(0) to adjust (0=all)",
+        name = "combo_calc_limit",
+        label = isCh and "可做组合计算上限" or "Combo Calc Limit",
+        hover = isCh and "「可做配方」视图会固定显示 20 组；此项控制每个料理最多计算多少组\n数值越大结果越完整，但计算更慢、占用内存更多"
+            or "The craft view always shows 20 combos; this sets how many combos are computed per dish\nLarger = more complete but slower and heavier",
         options = {
-            { description = isCh and "全部" or "All", data = 0 },
-            { description = "20", data = 20 },
-            { description = "30", data = 30 },
-            { description = "50", data = 50 },
-            { description = "100", data = 100 },
+            { description = "500", data = 500 },
+            { description = "1000", data = 1000 },
+            { description = "2000", data = 2000 },
+            { description = "3000", data = 3000 },
+            {
+                description = isCh and "全量" or "Full",
+                data = 0,
+                hover = isCh and "不设上限，算完全部组合。食材种类多时可能长时间卡顿并占用大量内存，请谨慎选择"
+                    or "No cap, compute every combo. May stutter for a long time and use lots of memory with many ingredients",
+            },
         },
-        default = 20,
+        default = 2000,
     },
     {
         name = "show_viewport_border",

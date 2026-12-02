@@ -578,8 +578,11 @@ function F.Solve(cooker, all_items, bag_counts, fixed_counts, cooker_recipes, ma
                 end)
             end
 
-            if not found and satisfied_any then
-                -- 能做出但这个组合被更高优先级料理抢走：需要全扫寻找“能避开它们”的组合
+            -- 定向枚举没找到解时有两种情况需要全扫兜底，否则会把可做误判为不可做：
+            --   1) satisfied_any：能做出但这个组合被更高优先级料理抢走，需找“能避开它们”的组合
+            --   2) leaves > budget：叶子预算耗尽提前中止，后面还有未扫到的组合
+            -- 只有「扫完且确实做不出」（leaves <= budget 且 satisfied_any 为假）才判不可做
+            if not found and (satisfied_any or leaves > budget) then
                 FallbackScan(d, env_stream)
             end
         end
@@ -592,24 +595,27 @@ function F.Solve(cooker, all_items, bag_counts, fixed_counts, cooker_recipes, ma
 end
 
 -- ============ 单料理：全部可做组合（弹窗「可做配方」） ============
--- 返回 { { "prefab", "prefab", ... }, ... }（每组含锅里已有料，按多重集排序）
--- 语义与旧 combos_map 还原一致：目标料理必须是该组合的最高优先级产物
+-- 组合串为「锅里已有料 + 本次补料」的完整多重集；目标料理必须是该组合的最高优先级产物。
+-- 支持按 opts.yield_fn 分片、按 opts.max_combos 截断（弹窗首屏与后台补算共用同一实现）。
 local function AllConcreteCombos(ctx, classes, sel_idx, sel_take, depth, emit)
     local acc = {}
     local var_counts = ctx.var_counts
+    local stopped = false
     local function rec(d)
+        if stopped then return end
         if d > depth then
             local free = {}
             for p, c in pairs(acc) do
                 for _ = 1, c do free[#free + 1] = p end
             end
-            emit(free)
+            if emit(free) then stopped = true end
             return
         end
         local cls = classes[sel_idx[d]]
         local need = sel_take[d]
         local pl = cls.prefabs
         local function choose(i, remaining)
+            if stopped then return end
             if remaining == 0 then rec(d + 1) return end
             if i > #pl then return end
             local p = pl[i]
@@ -622,6 +628,7 @@ local function AllConcreteCombos(ctx, classes, sel_idx, sel_take, depth, emit)
                     local nv = acc[p] - take
                     if nv == 0 then acc[p] = nil else acc[p] = nv end
                 end
+                if stopped then return end
             end
         end
         choose(1, need)
@@ -643,18 +650,39 @@ function F.EnumCombos(cooker, all_items, target_item, bag_counts, fixed_counts, 
     if not d then return nil end
 
     local env_stream = d.env == true
-    local out, seen = {}, {}
+    local out = opts.out or {}
+    local seen = {}
+
+    local limit = opts.max_combos or math.huge
+    local yield_fn = opts.yield_fn
+    local yield_every = opts.yield_every or 0
+    local steps, truncated = 0, false
+
+    local function Tick()
+        if yield_fn == nil or yield_every <= 0 then return end
+        steps = steps + 1
+        if steps >= yield_every then
+            steps = 0
+            yield_fn(#out, truncated)
+        end
+    end
 
     local function TryCombo(free)
+        if #out >= limit then
+            truncated = true
+            return true
+        end
         local full = FullCombo(ctx, free)
         local key = table.concat(full, ",")
-        if seen[key] then return end
+        if seen[key] then return false end
         local names, tags = ExpandToNamesTags(full, ctx.ingredients, ctx.aliases)
         local winners, maxp = EvalCombo(ctx, names, tags, d.priority, env_stream)
         if winners and maxp ~= nil and winners[d.name] ~= nil and winners[d.name] == maxp then
             seen[key] = true
             out[#out + 1] = full
         end
+        Tick()
+        return false
     end
 
     local classes = BuildClasses(d, ctx)
@@ -664,9 +692,10 @@ function F.EnumCombos(cooker, all_items, target_item, bag_counts, fixed_counts, 
         -- 读集不可靠（或投影塌缩）：退回全组合扫描，保证不漏
         EnumerateAll(ctx, function(free, names, tags)
             if RunModel(ctx, d, names, tags) then TryCombo(free) end
-            return false
+            Tick()
+            return truncated
         end)
-        return #out > 0 and out or nil
+        return out, truncated
     end
 
     -- 在目标料理的投影空间内枚举：先在投影入参上筛掉不可能满足的叶子，再展开全部具体组合
@@ -677,10 +706,11 @@ function F.EnumCombos(cooker, all_items, target_item, bag_counts, fixed_counts, 
             F.stats.leaves = F.stats.leaves + 1
             AllConcreteCombos(ctx, classes, sel_idx, sel_take, depth, TryCombo)
         end
-        return false
+        Tick()
+        return truncated
     end)
 
-    return #out > 0 and out or nil
+    return out, truncated
 end
 
 return F

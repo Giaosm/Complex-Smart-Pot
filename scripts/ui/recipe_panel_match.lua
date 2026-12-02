@@ -136,6 +136,8 @@ function RecipePanel:_RefreshBackpackRecipes()
 	    for k, v in pairs(bag_counts) do
 	        self._cached_bag_counts[k] = math.min(v, max_per_type)
 	    end
+	    -- 背包/锅状态变了，正在补算的弹窗组合清单作废
+	    self:_ClearDishComboTask()
 	    self._last_pot_counts = pot_counts
 	    self._cached_env_fingerprint = Logger.GetEnvFingerprintForDim("season+moon")
 	end

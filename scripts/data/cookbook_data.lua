@@ -103,6 +103,21 @@ function CookbookData:EnumDishCombos(cooker, recipe_item, bag_counts, fixed_coun
         cooker_recipes, max_slots, ingredients, self._ingredient_aliases, pot_counts)
 end
 
+function CookbookData:GetDishComboKey(recipe_item, bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots)
+    return ComboMatcher.BuildDishComboKey(recipe_item, bag_counts, fixed_counts, pot_counts,
+        cooker_recipes, max_slots)
+end
+
+function CookbookData:GetCachedDishCombos(key)
+    return ComboMatcher.GetCachedDishCombos(key)
+end
+
+function CookbookData:CreateDishComboTask(cooker, recipe_item, bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots)
+    local ingredients = (recipe_item.is_brewer and self._brewer_ingredients) or cooking.ingredients
+    return ComboMatcher.CreateDishComboTask(cooker, self.all, recipe_item, bag_counts, fixed_counts,
+        cooker_recipes, max_slots, ingredients, self._ingredient_aliases, pot_counts)
+end
+
 -- 方案A：分片匹配任务（透传到底层 ComboMatcher）
 function CookbookData:ShouldUseMatchTask(bag_counts, fixed_counts, max_slots, use_quantity_matching)
     return ComboMatcher.ShouldUseTask(bag_counts, fixed_counts, max_slots, use_quantity_matching)
