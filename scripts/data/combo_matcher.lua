@@ -4,7 +4,7 @@ local Logger = require("debug/logger")
 local Collector = require("data/recipe_data_collector")
 local Lru = require("utils/lru_cache")
 local Set = require("utils/set_util")
-local TagSum = require("data/ingredient_tag_sum")
+local Feasibility = require("data/feasibility")
 
 local ComboMatcher = {}
 
@@ -16,6 +16,10 @@ local _match_cache = Lru.new()
 local _combo_map_cache = Lru.new()
 local _env_match_cache = Lru.new()
 local _env_map_cache = Lru.new()
+-- 单料理「全部可做组合」缓存（弹窗按需枚举）：key = 料理 + 背包/锅状态 + 设备 + 环境指纹
+-- 单个料理的组合清单可能很大，条目数单独收紧，避免缓存占用过多内存
+local _dish_combo_cache = Lru.new()
+_dish_combo_cache.max = 16
 
 -- ============ 缓存统计（调试用） ============
 -- 上次输出统计时的组合总数（用于计算"本次新增"）；总数只在打日志时统计，避免每次写入全表扫描
@@ -82,10 +86,9 @@ local function BuildCacheKey(bag_counts, fixed_counts, pot_counts, cooker_recipe
     table.sort(names)
     table.insert(parts, "D:" .. table.concat(names, ","))
 
-    -- ③④⑤合并成"总数"（背包 + 锅里真实堆叠数），裁剪到格子数；锅里锁料不再单独区分，
-    -- 放料(背包→锅里搬运)总量守恒 → key 不变 → 命中缓存不重算。
+    -- ③④⑤合并成"总数"（背包 + 锅里真实堆叠数），裁剪到格子数。
     -- 锅里的量用 pot_counts（真实堆叠：普通锅每格1、可堆叠锅每格几个算几个），不用 fixed_counts（每格恒为1）。
-    -- 数量裁剪：超过格子数的数量不影响"能否做"（只影响份数），份数由 _RestoreCombosFromMap 用原始数量实时计算。
+    -- 数量裁剪：超过格子数的数量不影响"能否做"（只影响份数），份数由弹窗按原始数量实时计算。
     local cap = use_quantity_matching and math.huge or (max_slots or 4)
     local total_counts = {}
     for k, v in pairs(bag_counts or {}) do total_counts[k] = v end
@@ -99,6 +102,15 @@ local function BuildCacheKey(bag_counts, fixed_counts, pot_counts, cooker_recipe
     end
     table.sort(keys)
     table.insert(parts, "T:" .. table.concat(keys, ","))
+
+    -- 锅里已锁定的食材必须单独进 key：放料后总量守恒，但"已占用槽位 + 组合必须含锁料"
+    -- 会收紧可做集合（与空锅不同），因此锁料状态不同不能共用同一份缓存。
+    local fixed_keys = {}
+    for k, v in pairs(fixed_counts or {}) do
+        if v > 0 then fixed_keys[#fixed_keys + 1] = k .. "=" .. v end
+    end
+    table.sort(fixed_keys)
+    table.insert(parts, "F:" .. table.concat(fixed_keys, ","))
 
     -- 环境指纹：仅当当前食材组合可能涉及环境料理时才纳入（避免普通料理缓存随环境变化失效）
     -- has_env 由调用方根据当前食材中是否含环境料理需求的食材类型判断
@@ -380,212 +392,53 @@ local function MatchByQuantity(cooker, all_items, bag_counts, fixed_counts, cook
     return next(result) and result or nil
 end
 
--- 不可堆叠设备：slot 级回溯，只枚举相关食材类型
--- yield_fn：每处理完一个组合后调用(result,combos_map)，用于分片执行；nil 则一次性算完。
--- 返回：result/combos_map(普通) + result_env/env_combos_map(环境)。
--- env_only=true 时只枚举环境料理（普通缓存已命中、仅需补算环境），仅返回环境部分。
+-- 不可堆叠设备：投影定向搜索（实现见 data/feasibility.lua）
+-- 与旧 slot 级回溯语义一致：组合必须在锅/设备槽位里凑满，产物取命中配方中的最高优先级。
+-- yield_fn：分片执行挂起点（每若干叶子调用一次）；nil 则一次性算完。
+-- env_only=true 时只算环境料理（普通结果已命中缓存，仅需补算环境）。
 local function MatchNonStacked(cooker, all_items, bag_counts, fixed_counts, cooker_recipes, max_slots, ingredients, ingredient_aliases, pot_counts, yield_fn, env_only)
-    local total_fixed = 0
-    for _, c in pairs(fixed_counts) do
-        total_fixed = total_fixed + c
-    end
-    local free_slots = max_slots - total_fixed
-    if free_slots <= 0 then
-        return nil
-    end
+    local opts = {
+        prefilter = function(item)
+            if env_only and not item.is_environment_locked then return false end
+            return PrefilterRecipe(item, bag_counts, fixed_counts, pot_counts)
+        end,
+        check_counts = CheckRecipeByCounts,
+        env_dims_fn = Collector.IsEnvCombination,
+        env_only = env_only == true,
+        yield_fn = yield_fn,
+        yield_every = 64,
+    }
 
-    -- 预过滤：先淘汰不可能料理；env_only 时只保留环境料理（避免使用 goto，保证各 Lua 版本兼容）
-    local candidate_items = {}
-    for _, item in ipairs(all_items) do
-        if not (env_only and not item.is_environment_locked) then
-            local cooker_ok = cooker_recipes == nil or cooker_recipes[item.prefab]
-            if cooker_ok and PrefilterRecipe(item, bag_counts, fixed_counts, pot_counts) then
-                table.insert(candidate_items, item)
-            end
-        end
-    end
-
-    if #candidate_items == 0 then
-        return nil
-    end
-
-    local types = {}
-    local seen = {}
-    local min_counts = {}
-    local max_counts = {}
-
-    local function add_type(p)
-        if seen[p] then return end
-        seen[p] = true
-        table.insert(types, p)
-        min_counts[p] = fixed_counts[p] or 0
-        -- 可用总数用真实堆叠(pot)计算：普通锅每格1、可堆叠锅每格几个算几个，
-        -- 避免首次枚举时锅里有堆叠被按"每格1"低估，导致 total_avail 误判凑不齐
-        max_counts[p] = math.min((bag_counts[p] or 0) + (pot_counts[p] or 0), max_slots)
-    end
-
-    for p, _ in pairs(fixed_counts) do
-        add_type(p)
-    end
-    for p, _ in pairs(bag_counts) do
-        add_type(p)
-    end
-
-    local total_avail = 0
-    for _, p in ipairs(types) do
-        total_avail = total_avail + max_counts[p]
-    end
-    if total_avail < max_slots then
-        return nil
-    end
-
-    local n = #types
-    local result = {}          -- 普通料理可做集合（无指纹缓存，跨环境复用）
-    local result_env = {}      -- 环境料理可做集合（带维度指纹缓存）
-    local combos_map = {}      -- 普通组合→料理映射
-    local env_combos_map = {}  -- 环境组合→料理映射（值 { dims={[dim]=true}, matched={[prefab]=priority} }）
-    local sel_prefabs = {}
-    local sel_counts = {}
-
-    -- 分片挂起点：每处理完一个完整组合后触发（仅当传入 yield_fn 且当前处于协程内）
-    local _yield_fn = yield_fn
-
-    local function try_combine(idx, depth, remaining)
-        if depth > 0 and remaining == 0 then
-            local flat = {}
-            for i = 1, depth do
-                local p = sel_prefabs[i]
-                for _ = 1, sel_counts[i] do
-                    table.insert(flat, p)
-                end
-            end
-            for i = idx, n do
-                local p = types[i]
-                local fixed = fixed_counts[p]
-                if fixed and fixed > 0 then
-                    for _ = 1, fixed do
-                        table.insert(flat, p)
-                    end
-                end
-            end
-            local names, tags = TagSum.NamesTags(TagSum.CountsFromList(flat), ingredient_aliases, ingredients)
-            -- 普通料理与环境料理分流：普通料理结果可跨环境复用，环境料理结果需按维度指纹缓存
-            local matched_plain = {}
-            local matched_env = {}
-            local max_priority_plain = nil
-            local max_priority_env = nil
-            for _, item in ipairs(candidate_items) do
-                local matched_ok = false
-                if item.recipe_def.test ~= nil then
-                    local ok, ret = pcall(item.recipe_def.test, cooker, names, tags)
-                    if ok and ret then
-                        matched_ok = true
-                    end
-                elseif item.recipe_requirements and item.recipe_requirements.minnames then
-                    matched_ok = CheckRecipeByCounts(item, names, tags, nil, ingredients)
-                end
-                if matched_ok then
-                    local p = item.recipe_def.priority or 0
-                    if item.is_environment_locked then
-                        matched_env[item.prefab] = p
-                        if max_priority_env == nil or p > max_priority_env then
-                            max_priority_env = p
-                        end
-                    else
-                        matched_plain[item.prefab] = p
-                        if max_priority_plain == nil or p > max_priority_plain then
-                            max_priority_plain = p
-                        end
-                    end
-                end
-            end
-            -- 记录组合→料理映射（含优先级），供组合路径复用/续算
-            local combo_key = table.concat(flat, ",")
-            if next(matched_plain) then
-                combos_map[combo_key] = matched_plain
-            end
-            if next(matched_env) then
-                -- 维度聚合自匹配出的环境料理 env_dim，兜底用食材配方匹配
-                local dims = {}
-                local found = false
-                for _, item in ipairs(candidate_items) do
-                    if matched_env[item.prefab] and item.env_dim then
-                        dims[item.env_dim] = true
-                        found = true
-                    end
-                end
-                if not found then
-                    local env_dims = Collector.IsEnvCombination(names, tags)
-                    if env_dims then
-                        for d in pairs(env_dims) do dims[d] = true end
-                    end
-                end
-                env_combos_map[combo_key] = { dims = dims, matched = matched_env }
-            end
-            if max_priority_plain ~= nil then
-                for prefab, p in pairs(matched_plain) do
-                    if p == max_priority_plain then
-                        result[prefab] = true
-                    end
-                end
-            end
-            if max_priority_env ~= nil then
-                for prefab, p in pairs(matched_env) do
-                    if p == max_priority_env then
-                        result_env[prefab] = true
-                    end
-                end
-            end
-            if _yield_fn ~= nil then
-                _yield_fn(result, combos_map, result_env, env_combos_map)
-            end
-            return
-        end
-        if idx > n or remaining == 0 then
-            return
-        end
-
-        local p = types[idx]
-        local min_take = min_counts[p]
-        local max_take = math.min(max_counts[p], remaining + min_take)
-
-        for take = max_take, min_take, -1 do
-            if take > 0 then
-                sel_prefabs[depth + 1] = p
-                sel_counts[depth + 1] = take
-                try_combine(idx + 1, depth + 1, remaining - (take - min_take))
-            else
-                try_combine(idx + 1, depth, remaining)
-            end
-        end
-    end
-
-    try_combine(1, 0, free_slots)
+    local result, combos_map, result_env, env_combos_map = Feasibility.Solve(
+        cooker, all_items, bag_counts, fixed_counts, cooker_recipes, max_slots,
+        ingredients, ingredient_aliases, pot_counts, opts)
 
     -- 调试统计：候选料理 / 最终料理（按原版/模组拆分，仅调试开启时输出）
     if Logger.IsEnabled() then
-        local cand_vanilla, cand_mod = 0, 0
-        local fin_vanilla, fin_mod = 0, 0
-        for _, item in ipairs(candidate_items) do
-            if item.is_vanilla then
-                cand_vanilla = cand_vanilla + 1
-            else
-                cand_mod = cand_mod + 1
-            end
-            if result[item.prefab] or result_env[item.prefab] then
+        local cand_vanilla, cand_mod, fin_vanilla, fin_mod = 0, 0, 0, 0
+        for _, item in ipairs(all_items) do
+            if (cooker_recipes == nil or cooker_recipes[item.prefab])
+                and (not env_only or item.is_environment_locked)
+                and PrefilterRecipe(item, bag_counts, fixed_counts, pot_counts) then
                 if item.is_vanilla then
-                    fin_vanilla = fin_vanilla + 1
+                    cand_vanilla = cand_vanilla + 1
                 else
-                    fin_mod = fin_mod + 1
+                    cand_mod = cand_mod + 1
+                end
+                if (result and result[item.prefab]) or (result_env and result_env[item.prefab]) then
+                    if item.is_vanilla then
+                        fin_vanilla = fin_vanilla + 1
+                    else
+                        fin_mod = fin_mod + 1
+                    end
                 end
             end
         end
         Logger.Logf("[智能锅] 候选料理%d(模组%d+原版%d) 最终料理%d(模组%d+原版%d)",
-            #candidate_items, cand_mod, cand_vanilla, fin_mod + fin_vanilla, fin_mod, fin_vanilla)
+            cand_mod + cand_vanilla, cand_mod, cand_vanilla, fin_mod + fin_vanilla, fin_mod, fin_vanilla)
     end
     -- env_combos_map 始终返回表（空表也返回，便于 CacheMatch 写入空环境缓存，避免"计算中"卡死）
-    return next(result) and result or nil, next(combos_map) and combos_map or nil,
-           next(result_env) and result_env or nil, env_combos_map
+    return result, combos_map, result_env, env_combos_map
 end
 
 function ComboMatcher.Match(cooker, all_items, bag_counts, fixed_counts, cooker_recipes, max_slots, ingredients, ingredient_aliases, pot_counts, use_quantity_matching, has_env)
@@ -920,6 +773,49 @@ end
 function ComboMatcher.GetRecipesFromCombosMap(cache_entry)
     if not cache_entry then return nil end
     return CombineCombosToSet(cache_entry.combos)
+end
+
+-- ============ 单料理「全部可做组合」（弹窗按需枚举） ============
+
+local function BuildDishComboKey(item, bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots)
+    local key = item.prefab .. "|" .. BuildCacheKey(bag_counts, fixed_counts, pot_counts,
+        cooker_recipes, max_slots, false, false)
+    if item.is_environment_locked then
+        local fp = Logger.GetEnvFingerprintForDim(item.env_dim)
+        if fp then key = key .. "|" .. fp end
+    end
+    return key
+end
+
+-- 枚举目标料理可产出的全部食材组合（含锅里已有料），供弹窗「可做配方」视图。
+-- 与旧组合映射还原语义一致：目标料理必须是该组合的最高优先级产物。
+-- 返回 { { "prefab", "prefab", ... }, ... }；无组合返回 nil。结果按 料理+背包/锅状态 缓存。
+function ComboMatcher.EnumDishCombos(cooker, all_items, target_item, bag_counts, fixed_counts,
+                                     cooker_recipes, max_slots, ingredients, ingredient_aliases, pot_counts)
+    if not target_item or not bag_counts or next(bag_counts) == nil then return nil end
+    fixed_counts = fixed_counts or {}
+    pot_counts = pot_counts or {}
+    ingredient_aliases = ingredient_aliases or {}
+    ingredients = ingredients or cooking.ingredients
+    max_slots = max_slots or 4
+
+    local key = BuildDishComboKey(target_item, bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots)
+    local cached = _dish_combo_cache:Get(key)
+    if cached ~= nil then
+        return cached ~= false and cached or nil
+    end
+
+    local opts = {
+        prefilter = function(item)
+            return PrefilterRecipe(item, bag_counts, fixed_counts, pot_counts)
+        end,
+        check_counts = CheckRecipeByCounts,
+        env_dims_fn = Collector.IsEnvCombination,
+    }
+    local combos = Feasibility.EnumCombos(cooker, all_items, target_item, bag_counts, fixed_counts,
+        cooker_recipes, max_slots, ingredients, ingredient_aliases, pot_counts, opts)
+    _dish_combo_cache:Set(key, combos or false)
+    return combos
 end
 
 return ComboMatcher

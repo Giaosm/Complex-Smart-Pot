@@ -100,7 +100,6 @@ local RecipePanel = Class(Widget, function(self, cookbook_data, env, player_inst
     self._preserve_scroll = false  -- 渐进显示期间保持滚动位置
     self._last_backpack_partial = nil  -- 上次显示的渐进结果快照（避免无变化刷屏）
     self._match_task_cache_info = nil  -- 缓存写入信息 {bag_counts, fixed_counts, pot_counts}
-    self._combo_status = nil        -- 组合计算状态：calculating（等待匹配枚举完整）/nil
 
 	if self._enable_auto_cook then
         self._auto_cook = GetAutoCook()(self, range_init, self._auto_cook_source)

@@ -246,7 +246,7 @@ function ComboGen.GetRecipeCraftableCombos(db, recipe_item, bag_counts, pot_coun
     local ingredients = (recipe_item.is_brewer and db._brewer_ingredients) or cooking.ingredients
 
     -- 仅数量匹配设备使用（炼丹炉等可堆叠设备，贪心 + test 生成带数量组合）
-    -- 不可堆叠设备的可做配方已统一走匹配路径的组合映射缓存（recipe_panel._RestoreCombosFromMap）
+    -- 不可堆叠设备的可做组合由 recipe_panel 按需向 ComboMatcher.EnumDishCombos 枚举，不走这里
     if not use_quantity_matching then
         return nil
     end

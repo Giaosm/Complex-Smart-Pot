@@ -148,26 +148,9 @@ function RecipePanel:_RefreshBackpackRecipes()
 	        local key_bag = self._cached_bag_counts_raw or bag_counts
 	        local map_entry = self.data:GetCachedCombosMap(key_bag, fixed_counts, pot_counts, self._cooker_recipes, self._max_slots, self._use_quantity_matching)
 	        if map_entry and next(map_entry.combos) then
-	            -- 放料（fixed 非空）时：从组合全集里缩小出"含全部锅里固定料"的组合，再聚合可做料理
-	            local set
-	            if fixed_counts and next(fixed_counts) ~= nil then
-	                local shrunk = {}
-	                for combo_key, matched in pairs(map_entry.combos) do
-	                    local counts = {}
-	                    for prefab in combo_key:gmatch("[^,]+") do
-	                        counts[prefab] = (counts[prefab] or 0) + 1
-	                    end
-	                    local ok = true
-	                    for p, need in pairs(fixed_counts) do
-	                        if (counts[p] or 0) < need then ok = false break end
-	                    end
-	                    if ok then shrunk[combo_key] = matched end
-	                end
-	                set = self.data:GetRecipesFromCombosMap({ combos = shrunk })
-	            else
-	                set = self.data:GetRecipesFromCombosMap(map_entry)
-	            end
-	            self._backpack_recipes = Set.Copy(set)
+	            -- 映射 key 已包含锅里锁料状态（放料是独立缓存条目），直接聚合即可，
+	            -- 锁料收紧后的"可做集合"在匹配阶段已经算好
+	            self._backpack_recipes = Set.Copy(self.data:GetRecipesFromCombosMap(map_entry))
             if map_entry.complete then
                 -- 完整缓存，直接使用；取消可能仍在运行的分片任务，避免"正在计算"提示残留
                 Logger.Logf("[智能锅][缓存] 命中完整映射缓存，直接使用")
@@ -303,9 +286,6 @@ function RecipePanel:_CancelBackpackMatchTask()
     end
     self._match_step_scheduled = false
     self._match_task_cache_info = nil
-    -- 任务取消：清空"计算中"状态，避免残留
-    self._combo_status = nil
-    self:_SyncComboStatusToPopup()
 end
 
 -- 单帧推进（循环时间片直到用满帧预算或完成）；渐进显示：把新算出的部分结果应用到列表
@@ -364,18 +344,12 @@ function RecipePanel:_ApplyBackpackMatchResult(result, combos_map, result_env, e
     self._match_task = nil
     self._match_step_scheduled = false
     self._last_backpack_partial = nil
-    -- 枚举完成：清空"计算中"状态，避免做不出来时弹窗一直显示"计算中"
-    self._combo_status = nil
-    self:_SyncComboStatusToPopup()
     if self._match_task_cache_info then
         local info = self._match_task_cache_info
-        -- 放料（锅里锁料，fixed 非空）缩小集 = 不全但正确的脏缓存，标记 complete=false：
-        -- 下次开锅命中时知道不完整，复用已有部分并补齐，避免污染空锅全集、也不会白算。
-        local is_fixed = info[2] ~= nil and next(info[2]) ~= nil
-        -- 放料缩小集不写 _match_cache（可做料理集合缓存），避免污染空锅全集；
-        -- 只写 _combo_map_cache（组合映射）并标 complete=false，供下次开锅命中补齐。
-        -- 显示仍用本次算出的 result（内存），不受 CacheMatch 写缓存参数影响。
-        self.data:CacheMatch(is_fixed and nil or result, info[1], info[2], info[3], self._cooker_recipes, self._max_slots, self._use_quantity_matching, combos_map, not is_fixed, nil, is_fixed and nil or result_env, env_combos_map)
+        -- 缓存 key 含锅里的锁料状态，放料后是独立条目，不会污染空锅全集；
+        -- 因此这里可以按"完整结果"写入（含可做料理集合 + 组合映射）
+        self.data:CacheMatch(result, info[1], info[2], info[3], self._cooker_recipes, self._max_slots,
+            self._use_quantity_matching, combos_map, true, nil, result_env, env_combos_map)
         self._match_task_cache_info = nil
     end
     -- env_only 补算场景：result（普通）为 nil，需从缓存合并普通料理部分 + 新算的环境料理部分

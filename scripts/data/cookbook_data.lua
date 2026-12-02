@@ -5,6 +5,7 @@ local Matcher = require("data/recipe_matcher")
 local ComboGen = require("data/craftable_combo_generator")
 local ComboMatcher = require("data/combo_matcher")
 local INGREDIENT_ALIASES = require("data/ingredient_aliases")
+local cooking = require("cooking")
 
 local CookbookData = Class(function(self)
     self.categories = {
@@ -93,6 +94,13 @@ end
 
 function CookbookData:GetRecipeCraftableCombos(recipe_item, bag_counts, pot_counts, cooker, max_slots, use_quantity_matching, raw_bag_counts, sorted_defs)
     return ComboGen.GetRecipeCraftableCombos(self, recipe_item, bag_counts, pot_counts, cooker, max_slots, use_quantity_matching, raw_bag_counts, sorted_defs)
+end
+
+-- 不可堆叠设备：按需枚举某料理的全部可做组合（弹窗视图，主匹配只保留快速结果）
+function CookbookData:EnumDishCombos(cooker, recipe_item, bag_counts, fixed_counts, pot_counts, cooker_recipes, max_slots)
+    local ingredients = (recipe_item.is_brewer and self._brewer_ingredients) or cooking.ingredients
+    return ComboMatcher.EnumDishCombos(cooker, self.all, recipe_item, bag_counts, fixed_counts,
+        cooker_recipes, max_slots, ingredients, self._ingredient_aliases, pot_counts)
 end
 
 -- 方案A：分片匹配任务（透传到底层 ComboMatcher）
