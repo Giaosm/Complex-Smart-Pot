@@ -20,65 +20,150 @@ local function FinishMatchLog(self, bag_counts)
     if self.data.LogCacheStats then self.data:LogCacheStats() end
 end
 
-function RecipePanel:_RefreshBackpackRecipes()
-    if self._backpack_check_mode == "off" or not self._player_inst or not self._cooker then
-        self._backpack_recipes = nil
-        return
-    end
-
-    local inv = self._player_inst.replica and self._player_inst.replica.inventory
-    if not inv then
-        return
-    end
-
-    local pot_counts = self._cached_pot_counts or {}
-    local occupied_slots = 0
+-- 原料格占用数（灵界炼丹炉第 5 格为燃料，不计入）
+function RecipePanel:_CountOccupiedSlots()
+    local occupied = 0
     for slot_idx in pairs(self._slot_data) do
-        -- 只统计原料格（灵界炼丹炉第 5 格为燃料）
         if slot_idx <= self._max_slots then
-            occupied_slots = occupied_slots + 1
+            occupied = occupied + 1
         end
     end
+    return occupied
+end
 
-    if occupied_slots >= self._max_slots then
-        self._backpack_recipes = self.data:GetHighlightedRecipes(self._matching_recipes, self._cooker_recipes)
-        self._cached_bag_counts = {}
-        self._backpack_dirty = false
-        return
+-- 每种食材的统计上限：可堆叠设备按配方最大需求量，其余设备按剩余空槽
+function RecipePanel:_CalcMaxPerType(occupied_slots)
+    local free_slots = self._max_slots - occupied_slots
+    if not self._use_quantity_matching then
+        return free_slots
     end
-
-    local max_per_type
-    if self._use_quantity_matching then
-        -- 可堆叠设备：单格可放多份同种食材，从配方算出最大需求量
-        local max_needed = 0
-        for _, recipe_def in pairs(self._cooker_recipes or {}) do
-            if recipe_def.recipe then
-                for _, count in pairs(recipe_def.recipe) do
+    local max_needed = 0
+    for _, recipe_def in pairs(self._cooker_recipes or {}) do
+        if recipe_def.recipe then
+            for _, count in pairs(recipe_def.recipe) do
+                max_needed = math.max(max_needed, count)
+            end
+        end
+        if recipe_def.alternative_recipe then
+            for _, alt_group in pairs(recipe_def.alternative_recipe) do
+                for _, count in pairs(alt_group) do
                     max_needed = math.max(max_needed, count)
                 end
             end
-            if recipe_def.alternative_recipe then
-                for _, alt_group in pairs(recipe_def.alternative_recipe) do
-                    for _, count in pairs(alt_group) do
-                        max_needed = math.max(max_needed, count)
-                    end
-                end
-            end
         end
-        max_per_type = math.max(max_needed, self._max_slots - occupied_slots)
-    else
-        max_per_type = self._max_slots - occupied_slots
     end
+    return math.max(max_needed, free_slots)
+end
 
+-- 按槽统计锅里已放的食材数，供组合映射查询用
+function RecipePanel:_BuildFixedCounts()
     local fixed_counts = {}
     for slot_idx, prefab in pairs(self._slot_data) do
         if slot_idx <= self._max_slots then
             fixed_counts[prefab] = (fixed_counts[prefab] or 0) + 1
         end
     end
-    self._cached_fixed_counts = fixed_counts  -- 缓存按槽的固定食材数，供组合映射查询用
+    return fixed_counts
+end
 
-    -- 库存/容器扫描已统一收口到 inventory_scanner（语义见重构待办第六节行为矩阵）
+-- 背包 / 锅里材料 / 环境（季节+月相）任一变化都要重算
+function RecipePanel:_IsBackpackStateSame(bag_counts, pot_counts)
+    local cached = self._cached_bag_counts
+    if not cached then return false end
+    for k, v in pairs(bag_counts) do
+        if cached[k] ~= v then return false end
+    end
+    for k in pairs(cached) do
+        if bag_counts[k] == nil then return false end
+    end
+
+    local last = self._last_pot_counts
+    local last_empty = (last == nil) or (next(last) == nil)
+    local cur_empty = (next(pot_counts) == nil)
+    if last_empty ~= cur_empty then return false end
+    if not cur_empty then
+        for k, v in pairs(pot_counts) do
+            if last[k] ~= v then return false end
+        end
+        for k in pairs(last) do
+            if pot_counts[k] == nil then return false end
+        end
+    end
+
+    -- 环境变化影响环境料理可做性：秋季料理在春季不能继续显示可做
+    return self._cached_env_fingerprint == Logger.GetEnvFingerprintForDim("season+moon")
+end
+
+-- 有缓存先展示缓存（部分则后台补齐），否则起分片任务或同步计算
+function RecipePanel:_MatchBackpackOrUseCache(bag_counts, fixed_counts, pot_counts)
+    if not self.data:ShouldUseMatchTask(bag_counts, fixed_counts, self._max_slots, self._use_quantity_matching) then
+        self._backpack_recipes = self.data:GetMatchingRecipesFromCounts(
+            self._cooker, bag_counts, fixed_counts, self._cooker_recipes,
+            self._max_slots, self._brewing_ingredients, pot_counts, self._use_quantity_matching
+        )
+        return
+    end
+
+    -- 用真实数量(raw)构造 key：放料后背包被裁剪到更小格子数，须用未裁剪总数才能命中空锅缓存
+    local key_bag = self._cached_bag_counts_raw or bag_counts
+    local map_entry = self.data:GetCachedCombosMap(
+        key_bag, fixed_counts, pot_counts, self._cooker_recipes,
+        self._max_slots, self._use_quantity_matching
+    )
+    if map_entry and next(map_entry.combos) then
+        -- 映射 key 已包含锅里锁料状态（放料是独立缓存条目），直接聚合即可
+        self._backpack_recipes = Set.Copy(self.data:GetRecipesFromCombosMap(map_entry))
+        if map_entry.complete then
+            -- 完整缓存：取消可能仍在运行的任务，避免"正在计算"提示残留
+            Logger.Logf("[智能锅][缓存] 命中完整映射缓存，直接使用")
+            self:_CancelBackpackMatchTask()
+            self._match_pending = false
+        else
+            -- 部分缓存：先展示已算部分，同时从头重新枚举补齐（不接断点）
+            Logger.Logf("[智能锅][缓存] 命中未完成映射缓存，先展示已算部分并重新枚举补齐")
+            self:_StartBackpackMatchTask(key_bag, fixed_counts, pot_counts)
+            self._match_pending = true
+        end
+        return
+    end
+
+    local cached = self.data:GetCachedMatch(
+        key_bag, fixed_counts, pot_counts, self._cooker_recipes,
+        self._max_slots, self._use_quantity_matching
+    )
+    if cached then
+        self._backpack_recipes = Set.Copy(cached)  -- 拷贝，避免槽位检查污染缓存表
+        self:_CancelBackpackMatchTask()
+        self._match_pending = false
+    else
+        self:_StartBackpackMatchTask(key_bag, fixed_counts, pot_counts)
+        self._match_pending = true
+    end
+end
+
+function RecipePanel:_RefreshBackpackRecipes()
+    if self._backpack_check_mode == "off" or not self._player_inst or not self._cooker then
+        self._backpack_recipes = nil
+        return
+    end
+    if not (self._player_inst.replica and self._player_inst.replica.inventory) then
+        return
+    end
+
+    local occupied_slots = self:_CountOccupiedSlots()
+    if occupied_slots >= self._max_slots then
+        -- 原料格已满：沿用锅内容的匹配结果
+        self._backpack_recipes = self.data:GetHighlightedRecipes(self._matching_recipes, self._cooker_recipes)
+        self._cached_bag_counts = {}
+        self._backpack_dirty = false
+        return
+    end
+
+    local max_per_type = self:_CalcMaxPerType(occupied_slots)
+    local fixed_counts = self:_BuildFixedCounts()
+    self._cached_fixed_counts = fixed_counts
+
+    -- 库存/容器扫描统一收口在 inventory_scanner
     if Logger.IsEnabled() then self._t_match_start = os.clock() end
     local bag_counts, raw_counts = Scanner.CountIngredientsForMode(
         self._player_inst, self._backpack_check_mode, max_per_type,
@@ -86,107 +171,42 @@ function RecipePanel:_RefreshBackpackRecipes()
     )
 
     if next(bag_counts) == nil then
-	self._backpack_recipes = nil
-	self._cached_bag_counts = {}
-    else
-	local cached = self._cached_bag_counts
-	local same = cached and true or false
-	if same then
-	    for k, v in pairs(bag_counts) do
-	        if (cached[k] or 0) ~= math.min(v, max_per_type) then same = false; break end
-	    end
-	end
-	if same then
-	    for k, v in pairs(cached) do
-	        if v ~= math.min(bag_counts[k] or 0, max_per_type) then same = false; break end
-	    end
-	end
-	-- 锅里材料变化（放入/取出）也必须重算：背包相同但锅状态不同，可做结果可能不同
-	if same then
-	    local last = self._last_pot_counts
-	    local cur = pot_counts
-	    if (last == nil) ~= (next(cur) == nil) then
-	        same = false
-	    else
-	        for k, v in pairs(cur) do
-	            if (last[k] or 0) ~= v then same = false; break end
-	        end
-	        if same then
-	            for k, v in pairs(last) do
-	                if (cur[k] or 0) ~= v then same = false; break end
-	            end
-	        end
-	    end
-	end
-	-- 环境变化（季节/月相）影响环境料理可做性：即使背包/锅没变，也需重算（否则秋季料理在春季仍显示可做）
-	if same then
-	    local cur_env = Logger.GetEnvFingerprintForDim("season+moon")
-	    if self._cached_env_fingerprint ~= cur_env then
-	        same = false
-	    end
-	end
-	if same then
-	    self._backpack_dirty = false
-	    if not self._active_popup_data then
-	        self._cached_bag_counts_raw = raw_counts
-	        return
-	    end
-	else
-	    self._cached_bag_counts = {}
-	    for k, v in pairs(bag_counts) do
-	        self._cached_bag_counts[k] = math.min(v, max_per_type)
-	    end
-	    -- 背包/锅状态变了，正在补算的弹窗组合清单作废
-	    self:_ClearDishComboTask()
-	    self._last_pot_counts = pot_counts
-	    self._cached_env_fingerprint = Logger.GetEnvFingerprintForDim("season+moon")
-	end
-	self._cached_bag_counts_raw = raw_counts
-
-	if not same then
-	    if self.data:ShouldUseMatchTask(bag_counts, fixed_counts, self._max_slots, self._use_quantity_matching) then
-	        -- 优先查组合映射缓存：命中即可立即展示（部分或完整），不完整则后台续算
-	        -- 用真实数量(raw)构造 key：放料后背包被裁剪到更小格子数，须用未裁剪总数才能命中空锅缓存
-	        local key_bag = self._cached_bag_counts_raw or bag_counts
-	        local map_entry = self.data:GetCachedCombosMap(key_bag, fixed_counts, pot_counts, self._cooker_recipes, self._max_slots, self._use_quantity_matching)
-	        if map_entry and next(map_entry.combos) then
-	            -- 映射 key 已包含锅里锁料状态（放料是独立缓存条目），直接聚合即可，
-	            -- 锁料收紧后的"可做集合"在匹配阶段已经算好
-	            self._backpack_recipes = Set.Copy(self.data:GetRecipesFromCombosMap(map_entry))
-            if map_entry.complete then
-                -- 完整缓存，直接使用；取消可能仍在运行的分片任务，避免"正在计算"提示残留
-                Logger.Logf("[智能锅][缓存] 命中完整映射缓存，直接使用")
-                self:_CancelBackpackMatchTask()
-                self._match_pending = false
-            else
-                -- 部分缓存：先展示已算部分，同时从头重新枚举补齐完整（不接断点）
-                Logger.Logf("[智能锅][缓存] 命中未完成映射缓存，先展示已算部分并重新枚举补齐")
-                self:_StartBackpackMatchTask(key_bag, fixed_counts, pot_counts)
-                self._match_pending = true
-            end
-	        else
-            local cached = self.data:GetCachedMatch(key_bag, fixed_counts, pot_counts, self._cooker_recipes, self._max_slots, self._use_quantity_matching)
-            if cached then
-                self._backpack_recipes = Set.Copy(cached)  -- 拷贝，避免槽位检查污染缓存表
-                -- 命中完整缓存，取消可能仍在运行的分片任务，避免"正在计算"提示残留
-                self:_CancelBackpackMatchTask()
-                self._match_pending = false
-            else
-                self:_StartBackpackMatchTask(key_bag, fixed_counts, pot_counts)
-                self._match_pending = true
-            end
-	        end
-	    else
-	        self._backpack_recipes = self.data:GetMatchingRecipesFromCounts(self._cooker, bag_counts, fixed_counts, self._cooker_recipes, self._max_slots, self._brewing_ingredients, pot_counts, self._use_quantity_matching)
-	    end
-	end
-
+        self._backpack_recipes = nil
+        self._cached_bag_counts = {}
+        -- 分片模式保持 dirty 由 OnUpdate 驱动，完成后再置 false
         if not self._match_pending then
-            FinishMatchLog(self, bag_counts)
+            self._backpack_dirty = false
         end
+        return
     end
-    -- 分片模式保持 dirty 由 OnUpdate 驱动，完成后再置 false
+
+    local pot_counts = self._cached_pot_counts or {}
+    local same = self:_IsBackpackStateSame(bag_counts, pot_counts)
+
+    if same then
+        self._backpack_dirty = false
+        -- 弹窗开着时仍要继续，用于刷新弹窗里的组合清单
+        if not self._active_popup_data then
+            self._cached_bag_counts_raw = raw_counts
+            return
+        end
+    else
+        self._cached_bag_counts = {}
+        for k, v in pairs(bag_counts) do
+            self._cached_bag_counts[k] = v
+        end
+        -- 背包/锅状态变了，正在补算的弹窗组合清单作废
+        self:_ClearDishComboTask()
+        self._last_pot_counts = pot_counts
+        self._cached_env_fingerprint = Logger.GetEnvFingerprintForDim("season+moon")
+        -- 先写入本次 raw，_MatchBackpackOrUseCache 用它构造缓存 key（空锅/满格两态需共用 key）
+        self._cached_bag_counts_raw = raw_counts
+        self:_MatchBackpackOrUseCache(bag_counts, fixed_counts, pot_counts)
+    end
+    self._cached_bag_counts_raw = raw_counts
+
     if not self._match_pending then
+        FinishMatchLog(self, bag_counts)
         self._backpack_dirty = false
     end
 end
@@ -302,10 +322,11 @@ function RecipePanel:_StepBackpackMatchTask()
         return
     end
     local t0 = os.clock() * 1000
-    local frame_budget = 12
+    -- 与组合枚举链路保持同一预算量级：12ms 已占 60fps 帧预算的七成，补算期间会掉帧
+    local frame_budget = 6
     local partial_updated = false
     while self._match_task do
-        local done = task:Step(12)
+        local done = task:Step(frame_budget)
         -- 渐进显示：合并普通+环境料理结果。必须拷贝到 new_bp，不能原地改 partial
         -- （partial 与 task:GetResult() 共享表，原地改会污染普通 result 缓存）
         local partial = task:GetPartialResult()
@@ -333,8 +354,27 @@ function RecipePanel:_StepBackpackMatchTask()
     end
 end
 
+-- 渐进显示刷新节流：补算期间几乎每帧都有新料理，而刷新要重建列表项，没必要每帧做
+local PARTIAL_REFRESH_INTERVAL = 0.1
+
 -- 渐进显示刷新：保持滚动位置，不标记完成
 function RecipePanel:_ApplyBackpackPartialDisplay()
+    local now = os.clock()
+    if self._last_partial_refresh and now - self._last_partial_refresh < PARTIAL_REFRESH_INTERVAL then
+        -- 节流窗口内安排一次延迟补刷，避免最后一批增量被丢掉
+        if not self._partial_refresh_scheduled then
+            self._partial_refresh_scheduled = true
+            self.inst:DoTaskInTime(PARTIAL_REFRESH_INTERVAL, function()
+                self._partial_refresh_scheduled = false
+                -- 任务已结束时不刷：完整结果由 _ApplyBackpackMatchResult 统一刷新
+                if self._match_task then
+                    self:_ApplyBackpackPartialDisplay()
+                end
+            end)
+        end
+        return
+    end
+    self._last_partial_refresh = now
     self:_FilterByPossibleRecipes()
     self._preserve_scroll = true
     if self.RefreshDisplay then self:RefreshDisplay() end

@@ -149,30 +149,63 @@ local function CheckRecipeByCounts(item, names, tags, counts, ingredients)
         return false
     end
 
+    -- 已被替代组覆盖的名字不单独判：组内语义（合计或各自阈值）已在下面处理，
+    -- 否则 minnames 里的 wormlight_lesser=2 会把组内 wormlight>=1 的分支作废
+    local group_covered
+    if reqs.analog_groups then
+        group_covered = {}
+        for _, group in ipairs(reqs.analog_groups) do
+            for _, gname in ipairs(group.names) do
+                group_covered[gname] = true
+            end
+        end
+    end
+
     if reqs.minnames then
         for name, count in pairs(reqs.minnames) do
-            local have = names[name] or 0
-            if have < count and counts and counts[name] then
-                have = counts[name]
-            end
-            if have < count then
-                return false
+            if not (group_covered and group_covered[name]) then
+                local have = names[name] or 0
+                if have < count and counts and counts[name] then
+                    have = counts[name]
+                end
+                if have < count then
+                    return false
+                end
             end
         end
     end
 
     if reqs.analog_groups then
         for _, group in ipairs(reqs.analog_groups) do
-            local total = 0
-            for _, gname in ipairs(group.names) do
-                local have = names[gname] or 0
-                if have < group.amount and counts and counts[gname] then
-                    have = counts[gname]
+            if group.amounts then
+                -- 成员阈值不一致（如 a>=1 / b>=2）：任一成员达到自己的阈值即可
+                local met = false
+                for _, gname in ipairs(group.names) do
+                    local need = group.amounts[gname] or group.amount
+                    local have = names[gname] or 0
+                    if have < need and counts and counts[gname] and counts[gname] > have then
+                        have = counts[gname]
+                    end
+                    if have >= need then
+                        met = true
+                        break
+                    end
                 end
-                total = total + have
-            end
-            if total < group.amount then
-                return false
+                if not met then
+                    return false
+                end
+            else
+                local total = 0
+                for _, gname in ipairs(group.names) do
+                    local have = names[gname] or 0
+                    if have < group.amount and counts and counts[gname] then
+                        have = counts[gname]
+                    end
+                    total = total + have
+                end
+                if total < group.amount then
+                    return false
+                end
             end
         end
     end
@@ -264,44 +297,81 @@ local function MatchByQuantity(cooker, all_items, bag_counts, fixed_counts, cook
                     end
                 end
 
+                -- 已被替代组覆盖的名字交给下面的 analog_groups 处理，避免双重计数
+                local group_covered
+                if reqs.analog_groups then
+                    group_covered = {}
+                    for _, group in ipairs(reqs.analog_groups) do
+                        for _, gname in ipairs(group.names) do
+                            group_covered[gname] = true
+                        end
+                    end
+                end
+
                 -- minnames：锅里的不够就从 bag 补
                 if ok and reqs.minnames then
                     for name, min_count in pairs(reqs.minnames) do
-                        local pot_have = pot_counts_combined[name] or 0
-                        if pot_have < min_count then
-                            local need = min_count - pot_have
-                            if (bag_counts[name] or 0) < need then
-                                ok = false
-                                break
+                        if not (group_covered and group_covered[name]) then
+                            local pot_have = pot_counts_combined[name] or 0
+                            if pot_have < min_count then
+                                local need = min_count - pot_have
+                                if (bag_counts[name] or 0) < need then
+                                    ok = false
+                                    break
+                                end
                             end
+                            min_names[name] = math.max(min_names[name] or 0, min_count)
                         end
-                        min_names[name] = math.max(min_names[name] or 0, min_count)
                     end
                 end
 
                 -- analog_groups：锅里的不够就从 bag 补
                 if ok and reqs.analog_groups then
                     for _, group in ipairs(reqs.analog_groups) do
-                        local pot_total = 0
-                        for _, gname in ipairs(group.names) do
-                            pot_total = pot_total + (pot_counts_combined[gname] or 0)
-                        end
-                        if pot_total < group.amount then
-                            local remaining = group.amount - pot_total
-                            local bag_total = 0
+                        if group.amounts then
+                            -- 成员阈值不一致：任一成员（锅+背包）达到自己的阈值即可
+                            local met, need_name, need_cnt = false, nil, 0
                             for _, gname in ipairs(group.names) do
-                                bag_total = bag_total + (bag_counts[gname] or 0)
+                                local need = group.amounts[gname] or group.amount
+                                local pot_have = pot_counts_combined[gname] or 0
+                                if pot_have + (bag_counts[gname] or 0) >= need then
+                                    met = true
+                                    if pot_have < need then
+                                        need_name = gname
+                                        need_cnt = need - pot_have
+                                    end
+                                    break
+                                end
                             end
-                            if bag_total < remaining then
+                            if not met then
                                 ok = false
                                 break
                             end
+                            if need_name then
+                                min_names[need_name] = (min_names[need_name] or 0) + need_cnt
+                            end
+                        else
+                            local pot_total = 0
                             for _, gname in ipairs(group.names) do
-                                local use = math.min(bag_counts[gname] or 0, remaining)
-                                if use > 0 then
-                                    min_names[gname] = (min_names[gname] or 0) + use
-                                    remaining = remaining - use
-                                    if remaining <= 0 then break end
+                                pot_total = pot_total + (pot_counts_combined[gname] or 0)
+                            end
+                            if pot_total < group.amount then
+                                local remaining = group.amount - pot_total
+                                local bag_total = 0
+                                for _, gname in ipairs(group.names) do
+                                    bag_total = bag_total + (bag_counts[gname] or 0)
+                                end
+                                if bag_total < remaining then
+                                    ok = false
+                                    break
+                                end
+                                for _, gname in ipairs(group.names) do
+                                    local use = math.min(bag_counts[gname] or 0, remaining)
+                                    if use > 0 then
+                                        min_names[gname] = (min_names[gname] or 0) + use
+                                        remaining = remaining - use
+                                        if remaining <= 0 then break end
+                                    end
                                 end
                             end
                         end

@@ -37,7 +37,7 @@ function CraftSection.Update(popup, section, recipe_item)
         return nil
     end
 
-    -- 第三个返回值是组合总数：行列表受候选上限约束，长度会小于真实总数
+    -- 第三个返回值是组合总数（行列表长度未必等于它），标题用总数而不是 #combos
     local combos, incomplete, total = popup._get_craftable_fn(recipe_item)
     local combo_count = total or (combos and #combos or 0)
     if combo_count > RENDER_ROWS then

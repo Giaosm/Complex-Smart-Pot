@@ -31,6 +31,24 @@ local function _AnalogGroupTotal(group, resolved)
     return total
 end
 
+-- 该替代组还缺多少份（已满足返回 0）
+-- group.amounts 存在时表示成员阈值不一致（如 a>=1 / b>=2），任一成员达标即可，
+-- 因此缺口取各成员缺口的最小值；否则按"成员合计 >= amount"计算。
+local function _AnalogGroupDeficit(group, resolved)
+    if group.amounts then
+        local best
+        for _, gname in ipairs(group.names) do
+            local need = group.amounts[gname] or group.amount
+            local deficit = need - (resolved[gname] or 0)
+            if deficit < 0 then deficit = 0 end
+            if best == nil or deficit < best then best = deficit end
+        end
+        return best or 0
+    end
+    local deficit = group.amount - _AnalogGroupTotal(group, resolved)
+    return deficit > 0 and deficit or 0
+end
+
 -- 配方是否声明了该材料（固定材料或替代组内的材料），用于严格配料设备
 local function _IsDeclaredIngredient(reqs, name)
     if reqs.minnames and reqs.minnames[name] then
@@ -74,10 +92,7 @@ local function _CheckMinRequirements(reqs, resolved, tags, remaining_slots, max_
 
     if reqs.analog_groups then
         for _, group in ipairs(reqs.analog_groups) do
-            local group_total = _AnalogGroupTotal(group, resolved)
-            if group_total < group.amount then
-                name_deficit = name_deficit + (group.amount - group_total)
-            end
+            name_deficit = name_deficit + _AnalogGroupDeficit(group, resolved)
         end
     end
 
@@ -119,8 +134,7 @@ local function _CheckMinRequirements(reqs, resolved, tags, remaining_slots, max_
 
             if reqs.analog_groups then
                 for _, group in ipairs(reqs.analog_groups) do
-                    local group_total = _AnalogGroupTotal(group, resolved)
-                    local deficit = group.amount - group_total
+                    local deficit = _AnalogGroupDeficit(group, resolved)
                     for _ = 1, math.max(0, deficit) do
                         local best_name = nil
                         local best_score = -1
@@ -419,17 +433,36 @@ function Matcher.GetMatchingRecipes(db, cooker, prefab_list, ingredients, counts
             end
             if ok and item.recipe_requirements.analog_groups then
                 for _, group in ipairs(item.recipe_requirements.analog_groups) do
-                    local group_total = 0
-                    for _, gname in ipairs(group.names) do
-                        local have = (names[gname] or 0)
-                        if have < group.amount and counts and counts[gname] then
-                            have = counts[gname]
+                    if group.amounts then
+                        local met = false
+                        for _, gname in ipairs(group.names) do
+                            local need = group.amounts[gname] or group.amount
+                            local have = (names[gname] or 0)
+                            if have < need and counts and counts[gname] and counts[gname] > have then
+                                have = counts[gname]
+                            end
+                            if have >= need then
+                                met = true
+                                break
+                            end
                         end
-                        group_total = group_total + have
-                    end
-                    if group_total < group.amount then
-                        ok = false
-                        break
+                        if not met then
+                            ok = false
+                            break
+                        end
+                    else
+                        local group_total = 0
+                        for _, gname in ipairs(group.names) do
+                            local have = (names[gname] or 0)
+                            if have < group.amount and counts and counts[gname] then
+                                have = counts[gname]
+                            end
+                            group_total = group_total + have
+                        end
+                        if group_total < group.amount then
+                            ok = false
+                            break
+                        end
                     end
                 end
             end

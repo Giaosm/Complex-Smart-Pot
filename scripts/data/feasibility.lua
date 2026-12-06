@@ -1,15 +1,10 @@
--- 可行性（可做料理）判定：投影定向搜索
--- 语义对齐旧 MatchNonStacked：组合必须在锅/设备槽位里凑满，产物取命中配方中的最高优先级。
--- 做法：
---   A. 对每个料理探测其 test 的真实读集 (names 子集, tags 子集)，把食材按投影折叠成等价类
---   B. 按优先级从高到低，为每个料理在「自己的投影空间」里定向搜索一个能胜出的组合（找到即停）
---   C. 定向搜索失败但确实能满足的料理，退回全组合扫描，只测它自己
---   D. 弹窗「可做配方」需要某料理的**全部**组合时，用 EnumCombos 在该料理投影空间内按需枚举
+-- 可做料理判定：先按 test 真实读集把食材投影折叠，再逐料理定向搜索胜者；搜不到才兜底枚举。
 local F = {}
 
 F.stats = {
     leaves = 0, variants = 0, evals = 0, winner_tests = 0,
     fallback_dishes = 0, fallback_evals = 0, unsafe = 0,
+    shadowed = 0, shadow_checks = 0,
 }
 
 local EMPTY = {}
@@ -22,7 +17,6 @@ local function Lcg(seed)
     end
 end
 
--- ============ 读集探测 ============
 local function BuildProbes(ingredients, ing_names, count, seed)
     if #ing_names == 0 then return { { {}, {} } } end
     local rnd = Lcg(seed or 20261202)
@@ -91,7 +85,6 @@ local function ProbeReadSets(cooker, test, probes, verify_n)
     end
     for _ = 1, 80 do run_probe({}, {}, "rand") end
 
-    -- 校验：裁剪入参后结果是否一致（test 只读被读到的 key，理论上恒等）
     local bad = 0
     for i = 1, math.min(verify_n, #probes - 1) do
         local pn, pt = probes[#probes - i][1], probes[#probes - i][2]
@@ -108,7 +101,6 @@ local function ProbeReadSets(cooker, test, probes, verify_n)
 end
 
 local function BuildModels(cooker, all_items, ctx, opts)
-    -- 探测样本只在确有料理需要建模时才构建（热路径上模型已缓存，可省掉这次分配）
     local probes
     local function GetProbes()
         if probes == nil then
@@ -134,9 +126,12 @@ local function BuildModels(cooker, all_items, ctx, opts)
                     if not m or m.test ~= test or m.priority ~= prio or m.env ~= env
                         or m.cooker ~= cooker or m.dim ~= item.env_dim then
                         local N, T, safe = ProbeReadSets(cooker, test, GetProbes(), opts.verify_count or 80)
+                        local nN, nT = 0, 0
+                        for _ in pairs(N) do nN = nN + 1 end
+                        for _ in pairs(T) do nT = nT + 1 end
                         m = { name = item.prefab, test = test, priority = prio, env = env,
-                              N = N, T = T, safe = safe, item = item, dim = item.env_dim,
-                              cooker = cooker }
+                              N = N, T = T, nN = nN, nT = nT, safe = safe, item = item,
+                              dim = item.env_dim, cooker = cooker }
                         item._feas_model = m
                     end
                     if not m.safe then F.stats.unsafe = F.stats.unsafe + 1 end
@@ -144,7 +139,6 @@ local function BuildModels(cooker, all_items, ctx, opts)
                 elseif opts.check_counts ~= nil
                     and item.recipe_requirements ~= nil
                     and item.recipe_requirements.minnames ~= nil then
-                    -- 无原始 test：与旧实现一致，退回需求推导判定
                     models[#models + 1] = {
                         name = item.prefab,
                         test = nil,
@@ -163,7 +157,35 @@ local function BuildModels(cooker, all_items, ctx, opts)
     return models
 end
 
--- ============ 上下文 ============
+local function IsReadSubset(a, b)
+    for k in pairs(a) do
+        if not b[k] then return false end
+    end
+    return true
+end
+
+-- 遮蔽：读集 ⊆ D 的高优先级料理在 D 的每个投影叶子里取值恒等，D 满足处它必然也满足，D 永不胜出。
+local function BuildDominators(models, n)
+    local dom = {}
+    for i = 2, n do
+        local d = models[i]
+        if d.safe and d.N ~= nil then
+            local list
+            for j = 1, i - 1 do
+                local p = models[j]
+                if p.priority > d.priority and p.env == d.env and p.safe and p.N ~= nil
+                    and p.nN <= d.nN and p.nT <= d.nT
+                    and IsReadSubset(p.N, d.N) and IsReadSubset(p.T, d.T) then
+                    list = list or {}
+                    list[#list + 1] = p
+                end
+            end
+            if list then dom[i] = list end
+        end
+    end
+    return dom
+end
+
 local function BuildContext(cooker, all_items, bag_counts, fixed_counts, cooker_recipes,
                             max_slots, ingredients, aliases, pot_counts, opts)
     fixed_counts = fixed_counts or EMPTY
@@ -184,7 +206,7 @@ local function BuildContext(cooker, all_items, bag_counts, fixed_counts, cooker_
         local cap = (bag_counts[p] or 0) + (pot_counts[p] or 0)
         if cap > max_slots then cap = max_slots end
         max_counts[p] = cap
-        -- 锅里已有料已作为基数计入，可再补的量必须扣掉它，避免同一份料被算两次
+        -- 锅里已有料已计入 cap，可再补的量必须扣掉，否则同一份料会被算两次
         local v = cap - (fixed_counts[p] or 0)
         var_counts[p] = v > 0 and v or 0
     end
@@ -192,9 +214,12 @@ local function BuildContext(cooker, all_items, bag_counts, fixed_counts, cooker_
     for p in pairs(bag_counts) do add_type(p) end
     table.sort(types)
 
-    local total_avail = 0
-    for i = 1, #types do total_avail = total_avail + max_counts[types[i]] end
-    if total_avail < max_slots then return nil end
+    -- 回溯填的是 free_slots 个格子，只能靠 bag/pot 里"可补充"的量来填；
+    -- fixed 已经占了格子且已计入 base_names，不能算进可补数（否则锅里有固定食材、
+    -- 背包又刚好够填满剩余格子时会被误判为凑不齐而整盘返回空）
+    local total_var = 0
+    for i = 1, #types do total_var = total_var + var_counts[types[i]] end
+    if total_var < free_slots then return nil end
 
     local ctx = {
         cooker = cooker,
@@ -226,10 +251,25 @@ local function BuildContext(cooker, all_items, bag_counts, fixed_counts, cooker_
     ctx.n_models = #ctx.models
     if ctx.n_models == 0 then return nil end
 
+    if opts == nil or opts.shadow ~= false then
+        ctx.dominators = BuildDominators(ctx.models, ctx.n_models)
+    end
+
+    -- 快判扫描序：读集越小 test 越宽松、越可能命中；是否被抢与顺序无关，故可重排
+    local order = {}
+    for i = 1, ctx.n_models do order[i] = i end
+    table.sort(order, function(a, b)
+        local ma, mb = ctx.models[a], ctx.models[b]
+        local ra = (ma.nN or 0) + (ma.nT or 0)
+        local rb = (mb.nN or 0) + (mb.nT or 0)
+        if ra ~= rb then return ra < rb end
+        return ma.priority > mb.priority
+    end)
+    ctx.win_order = order
+
     return ctx
 end
 
--- 调用单个料理的判定：优先原始 test，无 test 时退回需求推导
 local function RunModel(ctx, m, names, tags)
     if m.test ~= nil then
         local ok, r = pcall(m.test, ctx.cooker, names, tags)
@@ -241,7 +281,6 @@ local function RunModel(ctx, m, names, tags)
     return false
 end
 
--- 判定某具体组合在指定分流里的胜者（只考虑优先级 >= floor 的配方）
 local function EvalCombo(ctx, names, tags, floor, env_stream)
     local winners, maxp = nil, nil
     for i = 1, ctx.n_models do
@@ -261,7 +300,30 @@ local function EvalCombo(ctx, names, tags, floor, env_stream)
     return winners, maxp
 end
 
--- ============ 等价类 ============
+-- 等价于 Record 的胜者判定，但不建 winners 表、也不扫优先级不高于 d 的料理
+local function WinsCombo(ctx, d, env_stream, names, tags)
+    if not RunModel(ctx, d, names, tags) then return false end
+    local order, models, floor = ctx.win_order, ctx.models, d.priority
+    for k = 1, #order do
+        local m = models[order[k]]
+        if m.priority > floor and m.env == env_stream then
+            F.stats.winner_tests = F.stats.winner_tests + 1
+            if RunModel(ctx, m, names, tags) then return false end
+        end
+    end
+    return true
+end
+
+local function IsShadowed(ctx, dom, names, tags)
+    for i = 1, #dom do
+        F.stats.shadow_checks = (F.stats.shadow_checks or 0) + 1
+        if RunModel(ctx, dom[i], names, tags) then
+            return true
+        end
+    end
+    return false
+end
+
 local function BuildClasses(model, ctx)
     local types, var_counts = ctx.types, ctx.var_counts
     local ingredients, aliases = ctx.ingredients, ctx.aliases
@@ -290,7 +352,6 @@ local function BuildClasses(model, ctx)
             c.prefabs[#c.prefabs + 1] = p
         end
     end
-    -- 类内成员：优先“素净”的（总标签数少的更不容易触发高优先级料理），其次容量大者
     local tag_count = {}
     for i = 1, #types do
         local p = types[i]
@@ -322,7 +383,6 @@ local function BuildClasses(model, ctx)
     return classes
 end
 
--- 由类多重集还原具体组合（只含背包/锅里可补的部分）；variant 控制同一类里换用不同成员
 local function Materialize(classes, sel_idx, sel_take, depth, var_counts, variant)
     local used, combo = {}, {}
     for d = 1, depth do
@@ -350,7 +410,6 @@ local function Materialize(classes, sel_idx, sel_take, depth, var_counts, varian
     return combo
 end
 
--- 完整组合（锅里已有料 + 本次补的料），排序后作为映射 key
 local function FullCombo(ctx, free_combo)
     local full = {}
     for i = 1, #ctx.base_list do full[#full + 1] = ctx.base_list[i] end
@@ -374,7 +433,6 @@ local function ExpandToNamesTags(full, ingredients, aliases)
     return names, tags
 end
 
--- 投影入参：基数 + 选中的等价类
 local function ProjectedInputs(ctx, classes, sel_idx, sel_take, depth)
     local pn, pt = {}, {}
     for k, v in pairs(ctx.base_names) do pn[k] = v end
@@ -392,7 +450,6 @@ local function ProjectedInputs(ctx, classes, sel_idx, sel_take, depth)
     return pn, pt
 end
 
--- 在等价类空间枚举「凑满免费槽位」的多重集；emit(depth) 返回 true 时提前结束
 local function EnumerateClassMultisets(classes, remaining, sel_idx, sel_take, emit)
     local ncls = #classes
     local function dfs(idx, depth, left)
@@ -410,8 +467,6 @@ local function EnumerateClassMultisets(classes, remaining, sel_idx, sel_take, em
     return dfs(1, 0, remaining)
 end
 
--- 全组合枚举：以锅里锁料为基数逐槽补料，emit(free, names, tags) 返回 true 时提前结束。
--- 定向搜索失效（读集不可靠）或被更高优先级料理挡住时用它，保证不漏解。
 local function EnumerateAll(ctx, emit)
     local types, var_counts = ctx.types, ctx.var_counts
     local names, tags = {}, {}
@@ -469,7 +524,68 @@ local function EnumerateAll(ctx, emit)
     end
     dfs(1, ctx.free_slots)
 end
--- ============ 主流程：可做料理集合 ============
+local function FreeList(acc)
+    local free = {}
+    for p, c in pairs(acc) do
+        for _ = 1, c do free[#free + 1] = p end
+    end
+    return free
+end
+
+-- names/tags 随递归增删，单个组合零分配（兜底热路径）
+local function EnumLeafCombos(ctx, classes, sel_idx, sel_take, depth, emit)
+    local names, tags, acc = {}, {}, {}
+    for k, v in pairs(ctx.base_names) do names[k] = v end
+    for k, v in pairs(ctx.base_tags) do tags[k] = v end
+    local stopped = false
+    local function rec(d)
+        if stopped then return end
+        if d > depth then
+            if emit(names, tags, acc) then stopped = true end
+            return
+        end
+        local cls = classes[sel_idx[d]]
+        local need = sel_take[d]
+        local pl = cls.prefabs
+        local np = #pl
+        local function choose(i, remaining)
+            if stopped then return end
+            if remaining == 0 then rec(d + 1) return end
+            if i > np then return end
+            local p = pl[i]
+            local cap = (ctx.var_counts[p] or 0) - (acc[p] or 0)
+            local max_take = cap < remaining and cap or remaining
+            local data = ctx.ingredients[ctx.aliases[p] or p]
+            local dtags = data and data.tags
+            for take = max_take, 0, -1 do
+                if take > 0 then
+                    acc[p] = (acc[p] or 0) + take
+                    names[p] = (names[p] or 0) + take
+                    if dtags then
+                        for t, v in pairs(dtags) do tags[t] = (tags[t] or 0) + v * take end
+                    end
+                end
+                choose(i + 1, remaining - take)
+                if take > 0 then
+                    local nv = acc[p] - take
+                    if nv == 0 then acc[p] = nil else acc[p] = nv end
+                    local nm = names[p] - take
+                    if nm == 0 then names[p] = nil else names[p] = nm end
+                    if dtags then
+                        for t, v in pairs(dtags) do
+                            local x = tags[t] - v * take
+                            if x == 0 then tags[t] = nil else tags[t] = x end
+                        end
+                    end
+                end
+                if stopped then return end
+            end
+        end
+        choose(1, need)
+    end
+    rec(1)
+end
+
 function F.Solve(cooker, all_items, bag_counts, fixed_counts, cooker_recipes, max_slots,
                  ingredients, aliases, pot_counts, opts)
     opts = opts or EMPTY
@@ -499,7 +615,6 @@ function F.Solve(cooker, all_items, bag_counts, fixed_counts, cooker_recipes, ma
         end
         local key = table.concat(combo, ",")
         if env_stream then
-            -- 维度聚合与旧实现一致：命中该组合的所有环境料理（不限优先级）的 env_dim
             local dims = {}
             for i = 1, ctx.n_models do
                 local m = ctx.models[i]
@@ -522,12 +637,37 @@ function F.Solve(cooker, all_items, bag_counts, fixed_counts, cooker_recipes, ma
         return true
     end
 
-    -- 全组合扫描兜底（只测目标料理，命中后再判胜者）
+    -- 只摊开「D 成立」的叶子：覆盖的组合集合与全扫一致，但跳过 D 本就做不出的组合
+    local function LeafScan(d, env_stream, classes)
+        F.stats.fallback_dishes = F.stats.fallback_dishes + 1
+        local sel_idx, sel_take = {}, {}
+        local hit = false
+        EnumerateClassMultisets(classes, ctx.free_slots, sel_idx, sel_take, function(depth)
+            local pn, pt = ProjectedInputs(ctx, classes, sel_idx, sel_take, depth)
+            if RunModel(ctx, d, pn, pt) then
+                EnumLeafCombos(ctx, classes, sel_idx, sel_take, depth, function(names, tags, acc)
+                    F.stats.fallback_evals = F.stats.fallback_evals + 1
+                    if not WinsCombo(ctx, d, env_stream, names, tags) then return false end
+                    local full = FullCombo(ctx, FreeList(acc))
+                    local n2, t2 = ExpandToNamesTags(full, ctx.ingredients, ctx.aliases)
+                    if Record(full, n2, t2, d, env_stream) then
+                        hit = true
+                        return true
+                    end
+                    return false
+                end)
+            end
+            MaybeYield()
+            return hit
+        end)
+        return hit
+    end
+
     local function FallbackScan(d, env_stream)
         F.stats.fallback_dishes = F.stats.fallback_dishes + 1
         EnumerateAll(ctx, function(free, names, tags)
             F.stats.fallback_evals = F.stats.fallback_evals + 1
-            if RunModel(ctx, d, names, tags) then
+            if WinsCombo(ctx, d, env_stream, names, tags) then
                 local full = FullCombo(ctx, free)
                 local n2, t2 = ExpandToNamesTags(full, ctx.ingredients, ctx.aliases)
                 if Record(full, n2, t2, d, env_stream) then return true end
@@ -540,11 +680,18 @@ function F.Solve(cooker, all_items, bag_counts, fixed_counts, cooker_recipes, ma
     local budget = opts.budget or 20000
     local variants = opts.variants or 6
 
+    local dominators = ctx.dominators
+    local fallback_mode = opts.fallback_mode or "leaf"
+    local on_dish = opts.on_dish  -- 性能剖析回调（仅调试用，生产环境为 nil）
+
     for mi = 1, n_models do
         local d = ctx.models[mi]
         local env_stream = d.env == true
+        local dom = dominators and dominators[mi]
         local done = env_stream and result_env[d.name] or result[d.name]
         if not done then
+            local fb0 = F.stats.fallback_dishes
+            local fb0e = F.stats.fallback_evals
             local classes = BuildClasses(d, ctx)
             local ncls = #classes
             local found = false
@@ -559,16 +706,21 @@ function F.Solve(cooker, all_items, bag_counts, fixed_counts, cooker_recipes, ma
                     local pn, pt = ProjectedInputs(ctx, classes, sel_idx, sel_take, depth)
                     F.stats.evals = F.stats.evals + 1
                     if RunModel(ctx, d, pn, pt) then
-                        satisfied_any = true
-                        for v = 0, variants - 1 do
-                            local free = Materialize(classes, sel_idx, sel_take, depth, ctx.var_counts, v)
-                            if free then
-                                F.stats.variants = F.stats.variants + 1
-                                local full = FullCombo(ctx, free)
-                                local names, tags = ExpandToNamesTags(full, ctx.ingredients, ctx.aliases)
-                                if Record(full, names, tags, d, env_stream) then
-                                    found = true
-                                    return true
+                        if dom ~= nil and IsShadowed(ctx, dom, pn, pt) then
+                            F.stats.shadowed = (F.stats.shadowed or 0) + 1
+                        else
+                            satisfied_any = true
+                            for v = 0, variants - 1 do
+                                local free = Materialize(classes, sel_idx, sel_take, depth, ctx.var_counts, v)
+                                if free then
+                                    F.stats.variants = F.stats.variants + 1
+                                    local full = FullCombo(ctx, free)
+                                    local names, tags = ExpandToNamesTags(full, ctx.ingredients, ctx.aliases)
+                                    if WinsCombo(ctx, d, env_stream, names, tags)
+                                        and Record(full, names, tags, d, env_stream) then
+                                        found = true
+                                        return true
+                                    end
                                 end
                             end
                         end
@@ -578,12 +730,17 @@ function F.Solve(cooker, all_items, bag_counts, fixed_counts, cooker_recipes, ma
                 end)
             end
 
-            -- 定向枚举没找到解时有两种情况需要全扫兜底，否则会把可做误判为不可做：
-            --   1) satisfied_any：能做出但这个组合被更高优先级料理抢走，需找“能避开它们”的组合
-            --   2) leaves > budget：叶子预算耗尽提前中止，后面还有未扫到的组合
-            -- 只有「扫完且确实做不出」（leaves <= budget 且 satisfied_any 为假）才判不可做
+            -- 只有「扫完且确实做不出」（未截断且无满足叶子）才能判不可做，其余必须兜底
             if not found and (satisfied_any or leaves > budget) then
-                FallbackScan(d, env_stream)
+                if fallback_mode == "global" or ncls == 0 then
+                    FallbackScan(d, env_stream)
+                else
+                    LeafScan(d, env_stream, classes)
+                end
+            end
+            if on_dish then
+                on_dish(d.name, leaves, found, satisfied_any, ncls,
+                        F.stats.fallback_dishes - fb0, F.stats.fallback_evals - fb0e)
             end
         end
     end
@@ -592,48 +749,6 @@ function F.Solve(cooker, all_items, bag_counts, fixed_counts, cooker_recipes, ma
            next(combos_map) and combos_map or nil,
            next(result_env) and result_env or nil,
            env_combos_map
-end
-
--- ============ 单料理：全部可做组合（弹窗「可做配方」） ============
--- 组合串为「锅里已有料 + 本次补料」的完整多重集；目标料理必须是该组合的最高优先级产物。
--- 支持按 opts.yield_fn 分片、按 opts.max_combos 截断（弹窗首屏与后台补算共用同一实现）。
-local function AllConcreteCombos(ctx, classes, sel_idx, sel_take, depth, emit)
-    local acc = {}
-    local var_counts = ctx.var_counts
-    local stopped = false
-    local function rec(d)
-        if stopped then return end
-        if d > depth then
-            local free = {}
-            for p, c in pairs(acc) do
-                for _ = 1, c do free[#free + 1] = p end
-            end
-            if emit(free) then stopped = true end
-            return
-        end
-        local cls = classes[sel_idx[d]]
-        local need = sel_take[d]
-        local pl = cls.prefabs
-        local function choose(i, remaining)
-            if stopped then return end
-            if remaining == 0 then rec(d + 1) return end
-            if i > #pl then return end
-            local p = pl[i]
-            local free = (var_counts[p] or 0) - (acc[p] or 0)
-            local max_take = free < remaining and free or remaining
-            for take = max_take, 0, -1 do
-                if take > 0 then acc[p] = (acc[p] or 0) + take end
-                choose(i + 1, remaining - take)
-                if take > 0 then
-                    local nv = acc[p] - take
-                    if nv == 0 then acc[p] = nil else acc[p] = nv end
-                end
-                if stopped then return end
-            end
-        end
-        choose(1, need)
-    end
-    rec(1)
 end
 
 function F.EnumCombos(cooker, all_items, target_item, bag_counts, fixed_counts, cooker_recipes,
@@ -689,7 +804,6 @@ function F.EnumCombos(cooker, all_items, target_item, bag_counts, fixed_counts, 
     local ncls = #classes
 
     if d.safe == false or ncls == 0 then
-        -- 读集不可靠（或投影塌缩）：退回全组合扫描，保证不漏
         EnumerateAll(ctx, function(free, names, tags)
             if RunModel(ctx, d, names, tags) then TryCombo(free) end
             Tick()
@@ -698,13 +812,14 @@ function F.EnumCombos(cooker, all_items, target_item, bag_counts, fixed_counts, 
         return out, truncated
     end
 
-    -- 在目标料理的投影空间内枚举：先在投影入参上筛掉不可能满足的叶子，再展开全部具体组合
     local sel_idx, sel_take = {}, {}
     EnumerateClassMultisets(classes, ctx.free_slots, sel_idx, sel_take, function(depth)
         local pn, pt = ProjectedInputs(ctx, classes, sel_idx, sel_take, depth)
         if RunModel(ctx, d, pn, pt) then
             F.stats.leaves = F.stats.leaves + 1
-            AllConcreteCombos(ctx, classes, sel_idx, sel_take, depth, TryCombo)
+            EnumLeafCombos(ctx, classes, sel_idx, sel_take, depth, function(_, _, acc)
+                return TryCombo(FreeList(acc))
+            end)
         end
         Tick()
         return truncated

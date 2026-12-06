@@ -399,6 +399,33 @@ local function FindAnalogGroups(test, simple, allnames, alltags)
         return super
     end
 
+    -- 组内某成员单独达标所需的最小份数（其余需求按最小配方满足、组内其他成员清零）
+    local function solo_amount(super, target)
+        local vnames, vtags = {}, {}
+        for n, a in pairs(simple.minnames) do
+            if not super[n] then
+                vnames[n] = a
+            end
+        end
+        for t, a in pairs(simple.mintags) do
+            vtags[t] = a
+        end
+        local vnp = setmetatable({}, { __index = function(t, k)
+            return allnames[k] and vnames[k] or nil
+        end})
+        local vtp = setmetatable({}, { __index = function(t, k)
+            return alltags[k] and vtags[k] or nil
+        end})
+        for k = 1, 4 do
+            vnames[target] = k
+            if ptest(test, vnp, vtp) == 1 then
+                return k
+            end
+        end
+        vnames[target] = nil
+        return nil
+    end
+
     for name, _ in pairs(raw) do
         if not seen[name] then
             local super = merge_groups(name, raw)
@@ -408,10 +435,31 @@ local function FindAnalogGroups(test, simple, allnames, alltags)
                 total_amount = total_amount + (simple.minnames[k] or 0)
             end
             table.sort(sorted)
-            table.insert(merged, {
+            local group = {
                 names = sorted,
                 amount = total_amount,
-            })
+            }
+            -- 成员之间是「同份数可互换」还是「各自阈值不同」：
+            -- 如 names.wormlight or (names.wormlight_lesser and >= 2)，
+            -- 单独放 1 个 wormlight 就成立，但 wormlight_lesser 要 2 个，
+            -- 此时不能合并成 "(A/B)>=2"，需记录各自阈值供展示与判定使用。
+            local amounts, uniform, all_known = {}, true, true
+            for _, member in ipairs(sorted) do
+                local solo = solo_amount(super, member)
+                if solo == nil then
+                    all_known = false
+                else
+                    amounts[member] = solo
+                    if solo ~= total_amount then
+                        uniform = false
+                    end
+                end
+            end
+            -- 只有全部成员都能单独达标时才切换成"各自阈值"，否则保留合计语义
+            if not uniform and all_known then
+                group.amounts = amounts
+            end
+            table.insert(merged, group)
         end
     end
 

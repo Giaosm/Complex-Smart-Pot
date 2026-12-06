@@ -62,7 +62,8 @@ function RecipePanel:StartMonitor(container)
                 items = rep:GetItems()
             elseif rep.GetNumSlots ~= nil then
                 items = {}
-                for i = 0, rep:GetNumSlots() - 1 do
+                -- 容器槽位是 1 基（见 components/container.lua 的 GetItemInSlot: self.slots[slot]）
+                for i = 1, rep:GetNumSlots() do
                     local item = rep:GetItemInSlot(i)
                     if item ~= nil then
                         items[i] = item

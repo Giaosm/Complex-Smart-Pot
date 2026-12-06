@@ -293,7 +293,9 @@ function ReqSection.BuildReqLists(reqs)
                 type = "group",
                 members = members,
                 amount = group.amount,
-                display_amount = GEQ .. group.amount,
+                -- 成员阈值不一致时（如 发光浆果>=1 / 小发光浆果>=2）改为逐个标注
+                amounts = group.amounts,
+                display_amount = group.amounts == nil and (GEQ .. group.amount) or nil,
             })
         end
     end
@@ -466,11 +468,19 @@ function ReqSection.UpdateEntries(section, reqs)
             })
         elseif item.req.type == "group" then
             local is_first = true
+            local amounts = item.req.amounts
             for mi, m in ipairs(item.req.members) do
                 local tex, atlas, tooltip = ResolveReqAssets(m.key, m.is_tag)
+                local own_amt = nil
+                if amounts ~= nil then
+                    local v = amounts[m.key]
+                    if v ~= nil then
+                        own_amt = GEQ .. v
+                    end
+                end
                 local entry = {
                     tex = tex, atlas = atlas, tooltip = tooltip,
-                    display_amt = nil,
+                    display_amt = own_amt,
                     x = cx + (mi - 1) * spacing, y = py,
                 }
                 if is_first then

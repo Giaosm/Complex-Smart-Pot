@@ -7,9 +7,10 @@ local DEVICES = {
         id = "cookpot",
         is_brewer = false,
         test = function(container)
+            -- 先查本地 tag（纯字符串比较），再访问 replica，避免对每个候补实体都读网络组件
+            if not container:HasTag("stewer") then return false end
             local rep = container.replica and container.replica.container
-            if rep == nil or rep.type ~= "cooker" then return false end
-            return container:HasTag("stewer") and rep:GetNumSlots() == 4
+            return rep ~= nil and rep.type == "cooker" and rep:GetNumSlots() == 4
         end,
     },
     {

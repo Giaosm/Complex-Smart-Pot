@@ -260,12 +260,13 @@ function RecipePopup:ShowForRecipe(data, S, T)
             local padded = full .. "    "
             self._buff_scroll = padded .. padded
             self._buff_scroll_pos = 1
-            local cycle = string.utf8len(padded)
+            -- 周期长度存在成员上：文本会随选中的料理变化，闭包不能捕获创建时的旧值
+            self._marquee_cycle = string.utf8len(padded)
             if not self._marquee_task then
                 self._marquee_task = self.inst:DoPeriodicTask(MARQUEE_INTERVAL, function()
-                    if not self._buff_scroll then return end
+                    if not self._buff_scroll or not self._marquee_cycle then return end
                     self._buff_scroll_pos = self._buff_scroll_pos + 1
-                    if self._buff_scroll_pos > cycle then
+                    if self._buff_scroll_pos > self._marquee_cycle then
                         self._buff_scroll_pos = 1
                     end
                     self.buff_text:SetString(self._buff_scroll:utf8sub(self._buff_scroll_pos))
@@ -302,6 +303,7 @@ end
 
 function RecipePopup:_StopMarquee()
     self._buff_scroll = nil
+    self._marquee_cycle = nil
     if self._marquee_task then
         self._marquee_task:Cancel()
         self._marquee_task = nil
