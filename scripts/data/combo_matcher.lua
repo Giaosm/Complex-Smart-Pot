@@ -142,6 +142,18 @@ local function PrefilterRecipe(item, bag_counts, fixed_counts, pot_counts)
     return false
 end
 
+-- 替代组已覆盖的名字不再单独判，否则 minnames 里 wormlight_lesser=2 会作废组内 wormlight>=1
+local function BuildGroupCovered(reqs)
+    if not reqs.analog_groups then return nil end
+    local covered = {}
+    for _, group in ipairs(reqs.analog_groups) do
+        for _, gname in ipairs(group.names) do
+            covered[gname] = true
+        end
+    end
+    return covered
+end
+
 -- 用数量向量直接检查一个料理是否可被满足（用于可堆叠或高数量需求设备）
 local function CheckRecipeByCounts(item, names, tags, counts, ingredients)
     local reqs = item.recipe_requirements
@@ -149,17 +161,7 @@ local function CheckRecipeByCounts(item, names, tags, counts, ingredients)
         return false
     end
 
-    -- 已被替代组覆盖的名字不单独判：组内语义（合计或各自阈值）已在下面处理，
-    -- 否则 minnames 里的 wormlight_lesser=2 会把组内 wormlight>=1 的分支作废
-    local group_covered
-    if reqs.analog_groups then
-        group_covered = {}
-        for _, group in ipairs(reqs.analog_groups) do
-            for _, gname in ipairs(group.names) do
-                group_covered[gname] = true
-            end
-        end
-    end
+    local group_covered = BuildGroupCovered(reqs)
 
     if reqs.minnames then
         for name, count in pairs(reqs.minnames) do
@@ -297,16 +299,7 @@ local function MatchByQuantity(cooker, all_items, bag_counts, fixed_counts, cook
                     end
                 end
 
-                -- 已被替代组覆盖的名字交给下面的 analog_groups 处理，避免双重计数
-                local group_covered
-                if reqs.analog_groups then
-                    group_covered = {}
-                    for _, group in ipairs(reqs.analog_groups) do
-                        for _, gname in ipairs(group.names) do
-                            group_covered[gname] = true
-                        end
-                    end
-                end
+                local group_covered = BuildGroupCovered(reqs)
 
                 -- minnames：锅里的不够就从 bag 补
                 if ok and reqs.minnames then

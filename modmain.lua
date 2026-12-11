@@ -96,11 +96,6 @@ local function InstallConsoleCommands()
         PanelManager.ClearAllAutoCookMemory()
         print(STRINGS.CSP.MEMORY_CLEARED)
     end)
-
-    -- 重置烹饪锅UI位置（容器UI + 智能锅面板回到默认位置）
-    rawset(GLOBAL, "ResetCSPUiPos", function()
-        ContainerUiDrag.ResetPositions()
-    end)
 end
 
 AddSimPostInit(function()
@@ -139,9 +134,6 @@ AddClassPostConstruct("screens/playerhud", function(self)
         local device = ContainerDetector.Match(container)
         if device then
             PanelManager.CreatePanel(self, container, device.is_brewer)
-            -- 面板创建后，记录面板相对容器widget的初始偏移（重置位置时恢复用）
-            local cw = self.controls and self.controls.containers and self.controls.containers[container]
-            ContainerUiDrag.RecordPanelOffset(cw)
         else
             PanelManager.BindExtContainer(container)
             PanelManager.NotifyAll()

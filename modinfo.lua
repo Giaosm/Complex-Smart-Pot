@@ -2,7 +2,7 @@
 local isCh = locale and locale:match("^zh")
 
 name = isCh and "复杂智能锅" or "Complex Smart Pot"
-version = "1.2.4.0"
+version = "1.2.4.1"
 author = "哇唧唧哇"
 forumthread = ""
 dont_starve_compatible = false
@@ -191,8 +191,8 @@ configuration_options = {
     {
         name = "enable_ui_drag",
         label = isCh and "UI拖拽" or "UI Drag",
-        hover = isCh and "重置位置（本地控制台执行）：ResetCSPUiPos()\n联机时请先按Ctrl(Windows)/Control(Mac)切换为本地执行"
-            or "Reset position (run in local console): ResetCSPUiPos()\nIn multiplayer, press Ctrl (Windows) / Control (Mac) to switch to local execution first",
+        hover = isCh and "右键拖拽移动窗口，双击拖拽点恢复默认位置"
+            or "Right-drag to move the window; double-click the drag point to reset its position",
         options = {
             { description = isCh and "关闭" or "Off", data = false },
             {

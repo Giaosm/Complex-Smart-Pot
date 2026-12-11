@@ -40,5 +40,5 @@ STRINGS.CSP.LJ_FILLED           = "食材已放入，放好异火后即可开炉
 STRINGS.CSP.MEMORY_CLEARED      = "复杂智能锅：所有自动烹饪记忆已清空"
 STRINGS.CSP.POPUP_COOK_BTN      = "烹饪"
 STRINGS.CSP.CALCULATING         = "正在计算可做料理..."
-STRINGS.CSP.DRAG_TIP            = "右键拖拽移动窗口"
+STRINGS.CSP.DRAG_TIP            = "右键拖拽移动窗口，双击恢复默认位置"
 STRINGS.CSP.UI_POS_RESET        = "已重置烹饪锅UI位置"
