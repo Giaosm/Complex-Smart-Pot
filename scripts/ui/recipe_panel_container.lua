@@ -1,4 +1,3 @@
--- 锅容器监听与锅内状态维护：由 recipe_panel 通过 Install 挂回方法
 local GetStackSize = require("utils/getstacksize")
 
 return function(RecipePanel)
@@ -62,7 +61,6 @@ function RecipePanel:StartMonitor(container)
                 items = rep:GetItems()
             elseif rep.GetNumSlots ~= nil then
                 items = {}
-                -- 容器槽位是 1 基（见 components/container.lua 的 GetItemInSlot: self.slots[slot]）
                 for i = 1, rep:GetNumSlots() do
                     local item = rep:GetItemInSlot(i)
                     if item ~= nil then
@@ -160,7 +158,7 @@ function RecipePanel:StopMonitor()
         self._inv_debounce_task:Cancel()
         self._inv_debounce_task = nil
     end
-    if self._calc_hint then  -- 挂在 HUD 上，需手动清理避免残留
+    if self._calc_hint then
         self._calc_hint:Kill()
         self._calc_hint = nil
     end
@@ -180,9 +178,6 @@ function RecipePanel:_IsContainerSlot(eslot)
     return eslot == "body" or eslot == "backpack"
 end
 
--- 锅里槽位变化防抖刷新：跨容器移动（如 shift+左击 从锅移到冰箱）时，
--- 锅的 itemlose 先触发，若立即刷新扫描，目标容器（冰箱）尚未收到材料，
--- 会导致 raw_counts 丢失移动中的材料、份数偏低。延迟到移动完成后再统一刷新。
 function RecipePanel:_DebouncedSlotChanged()
     if self._slot_debounce_task then
         self._slot_debounce_task:Cancel()
@@ -197,7 +192,6 @@ function RecipePanel:OnSlotChanged()
     local prefabs = {}
     local counts = {}
     for slot_idx, prefab in pairs(self._slot_data) do
-        -- 只统计原料格：灵界炼丹炉第 5 格为异火燃料，不参与配方
         if slot_idx <= self._max_slots then
             table.insert(prefabs, prefab)
             local item = self._container and self._container.replica

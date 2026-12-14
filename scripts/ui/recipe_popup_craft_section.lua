@@ -1,4 +1,3 @@
--- 可做配方区域：弹窗中"可做配方"视图，列出每种可做组合（食材图标 + 份数 + 烹饪按钮）
 local ImageButton = require("widgets/imagebutton")
 local Text        = require("widgets/text")
 
@@ -6,12 +5,10 @@ local Logger = require("debug/logger")
 local ReqSection = require("ui/recipe_popup_req_section")
 local ResolveInventoryItemAssets = require "utils/resolveinventoryitemassets"
 
--- 渲染固定行数：计算上限由玩家配置控制（见 config_manager 的 combo_calc_limit），展示侧固定只铺这么多行
 local RENDER_ROWS = 20
 
 local CraftSection = {}
 
--- 基于通用滚动区域创建，附带组合槽位/份数标签/烹饪按钮三个池
 function CraftSection.Create(popup, y_offset, view_h)
     local section = ReqSection.Create(popup, "craft", y_offset, view_h)
     section.root:Hide()
@@ -22,8 +19,6 @@ function CraftSection.Create(popup, y_offset, view_h)
     return section
 end
 
--- 刷新可做组合列表
--- 返回组合数量；无数据或无取数函数时返回 nil（调用方据此决定是否更新标题）
 function CraftSection.Update(popup, section, recipe_item)
     local content = section.content
     local pool = section.slot_pool
@@ -37,7 +32,6 @@ function CraftSection.Update(popup, section, recipe_item)
         return nil
     end
 
-    -- 第三个返回值是组合总数（行列表长度未必等于它），标题用总数而不是 #combos
     local combos, incomplete, total = popup._get_craftable_fn(recipe_item)
     local combo_count = total or (combos and #combos or 0)
     if combo_count > RENDER_ROWS then
@@ -49,7 +43,6 @@ function CraftSection.Update(popup, section, recipe_item)
         return combo_count, incomplete
     end
 
-    -- 使用与最低需求一致的尺寸：24px icon，26px 间距，36px 行高
     local icon_size = 24
     local spacing   = 26
     local y_step    = -36
@@ -60,7 +53,6 @@ function CraftSection.Update(popup, section, recipe_item)
 
     for ci, combo in ipairs(combos) do
         local ingrs = combo.ingredients
-        -- 统一把食材项规范为 {prefab=, count=}，普通非堆叠设备 count 为 1
         local normalized = {}
         for _, ing in ipairs(ingrs) do
             if type(ing) == "table" and ing.prefab then
@@ -95,7 +87,6 @@ function CraftSection.Update(popup, section, recipe_item)
             slot.img:ScaleToSize(icon_size, icon_size)
             slot.bg:Show()
             slot.bg:ScaleToSize(spacing, spacing)
-            -- 堆叠数量显示在图标下方，格式同需求视图的上下限
             if entry.count > 1 then
                 slot.txt:SetPosition(0, -icon_size / 2)
                 slot.txt:SetString("×" .. entry.count)
@@ -139,8 +130,6 @@ function CraftSection.Update(popup, section, recipe_item)
         btn:SetText(STRINGS.CSP.POPUP_COOK_BTN)
         btn:ForceImageSize(50, 20)
         btn:SetPosition(col_start_x + n * spacing + 46, py)
-        -- 按钮在 section.btns 里复用：当前组合存到按钮上，OnControl 只包一次，
-        -- 否则每次刷新组合列表都会叠一层闭包
         btn.csp_combo = combo
         btn:SetOnClick(function()
             if popup._cook_fn and popup._current_recipe_data and btn.csp_combo then

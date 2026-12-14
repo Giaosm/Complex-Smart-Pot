@@ -1,4 +1,3 @@
--- 面板布局常量：recipe_panel 与其子组件（按钮列/列表）共用，避免多处硬编码漂移
 local SLOT_SIZE      = 64
 local PADDING        = 6
 local ROW_HEIGHT     = SLOT_SIZE + PADDING

@@ -1,5 +1,3 @@
--- 有界 LRU 缓存：写入顺序即 LRU 顺序，超过上限淘汰最早写入的条目
--- 供 recipe_matcher / combo_matcher / craftable_combo_generator 共用，避免各写一份
 local Config = require("config/config_manager")
 
 local Lru = {}
@@ -30,7 +28,6 @@ function Lru:Clear()
     self.keys = {}
 end
 
--- 只读遍历（统计用）
 function Lru:Each(fn)
     for k, v in pairs(self.data) do
         fn(k, v)

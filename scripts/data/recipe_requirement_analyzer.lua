@@ -1,5 +1,3 @@
--- 配方需求分析：通过 Proxy 拦截 test 函数，反向推导配方的最小/最大需求
--- （原 recipe_detector.lua 整体并入本模块）
 local _DTAG = 0.25
 
 local function ptest(test, names, tags)
@@ -12,7 +10,6 @@ local function ptest(test, names, tags)
     return res and 1 or 0
 end
 
--- 二分收敛：通过 setter 在 [lo, hi] 内逼近 test 恰好通过的最小值，返回该值
 local function BinarySearchMin(setter, test, vnp, vtp, lo, hi)
     while hi - lo > 0.001 do
         local mid = (lo + hi) / 2
@@ -42,7 +39,6 @@ end
 
 local BruteForceSearch
 
--- 智能搜索：用 Proxy 的 __index 拦截 test 函数对 names/tags 的访问，逐步递增值直到 test 通过
 local function SmartSearch(test, allnames, alltags)
     local tags = {}
     local names = {}
@@ -99,7 +95,6 @@ local function SmartSearch(test, allnames, alltags)
                             names, tags, names_proxy, tags_proxy)
 end
 
--- 暴力搜索：SmartSearch 失败时的回退方案，枚举所有 names/tags 组合
 BruteForceSearch = function(test, accessed_names, accessed_tags,
                                 allnames, alltags,
                                 names, tags, names_proxy, tags_proxy)
@@ -188,7 +183,6 @@ local function resolve_tag_display(simple, tag, test, vnp, vtp, vtags)
     simple.mintag_display[tag] = { value = display_val, mode = mode }
 end
 
--- 最小化配方：逐个移除 name/tag 用量，找到满足 test 的最小值，tags 用二分搜索精确到 0.25
 local function MinimizeRecipe(test, simple, allnames, alltags, names, tags, names_proxy, tags_proxy)
     local vnames = {}
     for name, amt in pairs(simple.minnames) do
@@ -332,10 +326,27 @@ local function MinimizeRecipe(test, simple, allnames, alltags, names, tags, name
     return true
 end
 
--- 兄弟食材检测：找出可以互相替代的食材组（如任意肉类 = 大肉/小肉/怪物肉）
 local function FindAnalogGroups(test, simple, allnames, alltags)
     if not simple.minnames or next(simple.minnames) == nil then
         return nil
+    end
+
+    local function copy_mintags()
+        local vtags = {}
+        for t, a in pairs(simple.mintags) do
+            vtags[t] = a
+        end
+        return vtags
+    end
+
+    local function make_views(vnames, vtags)
+        local vnp = setmetatable({}, { __index = function(t, k)
+            return allnames[k] and vnames[k] or nil
+        end})
+        local vtp = setmetatable({}, { __index = function(t, k)
+            return alltags[k] and vtags[k] or nil
+        end})
+        return vnp, vtp
     end
 
     local raw = {}
@@ -346,17 +357,8 @@ local function FindAnalogGroups(test, simple, allnames, alltags)
                 vnames[n] = a
             end
         end
-        local vtags = {}
-        for t, a in pairs(simple.mintags) do
-            vtags[t] = a
-        end
-
-        local vnp = setmetatable({}, { __index = function(t, k)
-            return allnames[k] and vnames[k] or nil
-        end})
-        local vtp = setmetatable({}, { __index = function(t, k)
-            return alltags[k] and vtags[k] or nil
-        end})
+        local vtags = copy_mintags()
+        local vnp, vtp = make_views(vnames, vtags)
 
         local group = {}
         for candidate, _ in pairs(allnames) do
@@ -399,23 +401,15 @@ local function FindAnalogGroups(test, simple, allnames, alltags)
         return super
     end
 
-    -- 组内某成员单独达标所需的最小份数（其余需求按最小配方满足、组内其他成员清零）
     local function solo_amount(super, target)
-        local vnames, vtags = {}, {}
+        local vnames = {}
         for n, a in pairs(simple.minnames) do
             if not super[n] then
                 vnames[n] = a
             end
         end
-        for t, a in pairs(simple.mintags) do
-            vtags[t] = a
-        end
-        local vnp = setmetatable({}, { __index = function(t, k)
-            return allnames[k] and vnames[k] or nil
-        end})
-        local vtp = setmetatable({}, { __index = function(t, k)
-            return alltags[k] and vtags[k] or nil
-        end})
+        local vtags = copy_mintags()
+        local vnp, vtp = make_views(vnames, vtags)
         for k = 1, 4 do
             vnames[target] = k
             if ptest(test, vnp, vtp) == 1 then
@@ -439,10 +433,6 @@ local function FindAnalogGroups(test, simple, allnames, alltags)
                 names = sorted,
                 amount = total_amount,
             }
-            -- 成员之间是「同份数可互换」还是「各自阈值不同」：
-            -- 如 names.wormlight or (names.wormlight_lesser and >= 2)，
-            -- 单独放 1 个 wormlight 就成立，但 wormlight_lesser 要 2 个，
-            -- 此时不能合并成 "(A/B)>=2"，需记录各自阈值供展示与判定使用。
             local amounts, uniform, all_known = {}, true, true
             for _, member in ipairs(sorted) do
                 local solo = solo_amount(super, member)
@@ -455,7 +445,6 @@ local function FindAnalogGroups(test, simple, allnames, alltags)
                     end
                 end
             end
-            -- 只有全部成员都能单独达标时才切换成"各自阈值"，否则保留合计语义
             if not uniform and all_known then
                 group.amounts = amounts
             end
@@ -468,7 +457,6 @@ end
 
 local Analyzer = {}
 
--- 反推 test 函数的配方需求；ingredients 为设备对应的食材表（cooking.ingredients 或 hof brewingredients）
 function Analyzer.Analyze(test_func, ingredients)
     if type(test_func) ~= "function" then return nil end
     if not ingredients then return nil end
@@ -486,7 +474,7 @@ function Analyzer.Analyze(test_func, ingredients)
         end
     end
 
-    local simple, an, at, raw_names, raw_tags, np, tp =
+    local simple, _, _, raw_names, raw_tags, np, tp =
         SmartSearch(test_func, allnames, alltags)
 
     if not simple then
@@ -545,7 +533,6 @@ function Analyzer.Analyze(test_func, ingredients)
     return simple
 end
 
--- 构建配方的快速筛选索引（_required_types/_required_tags/_min_total）
 function Analyzer.BuildRequirementsIndex(item)
     local req_types = {}
     local req_tags = {}

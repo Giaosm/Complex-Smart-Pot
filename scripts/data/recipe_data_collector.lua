@@ -1,10 +1,7 @@
--- 料理数据收集：原版食谱 + HOF 酿酒 + 神话炼丹 + 登仙炼丹 + 灵界炼丹炉
--- 所有收集函数操作同一个 db 实例，写入 db.categories / db.all
 local cooking = require("cooking")
 local Analyzer = require("data/recipe_requirement_analyzer")
 local ResolveIcon = require("utils/resolveinventoryitemassets")
 
--- 原版料理集合（cookpot + portablecookpot 分类），用于标记 is_vanilla
 local _vanilla_recipes = {}
 do
     local cookbook_recipes = cooking.cookbook_recipes
@@ -105,7 +102,6 @@ local function _by_hash(a, b)
     return a.defaultsorthash < b.defaultsorthash
 end
 
--- 收集辅助：确保分类表存在
 local function _EnsureCategory(db, category)
     if db.categories[category] == nil then
         db.categories[category] = {}
@@ -113,7 +109,6 @@ local function _EnsureCategory(db, category)
     return db.categories[category]
 end
 
--- 收集辅助：构建以现有 prefab 为 key 的去重表
 local function _BuildExisting(db)
     local existing = {}
     for _, item in ipairs(db.all) do
@@ -122,8 +117,6 @@ local function _BuildExisting(db)
     return existing
 end
 
--- 收集辅助：把条目写入 分类表 + mod 分类 + 总表
--- 原版食谱不归入 mod 分类，通过 with_mod=false 控制
 local function _InsertItem(db, category, item, with_mod)
     table.insert(db.categories[category], item)
     if with_mod ~= false then
@@ -132,8 +125,6 @@ local function _InsertItem(db, category, item, with_mod)
     table.insert(db.all, item)
 end
 
--- 收集辅助：炼丹配方 -> 匹配需求（minnames + 替代材料组）
--- 替代材料组：同组内任选一种，数量取组内任意一项的 count（配方里同组数量一致）
 local function _BuildRecipeMatchDef(data)
     local minnames = {}
     for ingredient, count in pairs(data.recipe) do
@@ -165,7 +156,6 @@ local function _BuildRecipeMatchDef(data)
     return minnames, analog_groups
 end
 
--- 收集辅助：分析 test 并建索引（无 test 则仅建索引）
 local function _BuildRequirements(db, item, test, ingredients)
     if test ~= nil then
         item.recipe_requirements = Analyzer.Analyze(test, ingredients)
@@ -174,59 +164,36 @@ local function _BuildRequirements(db, item, test, ingredients)
     return item
 end
 
--- 香脆松子模组的季节料理 prefab 名单（受环境影响，配方随季节变化）
--- 仅当"季节料理随时可做"（TUNING.SEASONAL_FOOD）关闭时才视为受环境限制
 local _CRISPY_NUTS_SEASONAL = {
-    nuts_dumpling = true,          -- 春季
-    nuts_mungbean_soup = true,     -- 夏季
-    nuts_sweetpotato_soup = true,  -- 冬季
-    nuts_mistypine = true,         -- 秋季
-    nuts_osmanthus = true,         -- 秋季（需棱镜mod）
-    nuts_osmanthus2 = true,        -- 秋季（深拷贝）
+    nuts_dumpling = true,
+    nuts_mungbean_soup = true,
+    nuts_sweetpotato_soup = true,
+    nuts_mistypine = true,
+    nuts_osmanthus = true,
+    nuts_osmanthus2 = true,
 }
 
--- 环境料理硬编码完整配方表（照抄两模组源码 test，去掉环境条件，仅保留食材/tag 需求）。
--- 用于 HasEnvironmentTypes 判断当前食材是否"完整满足"某环境料理配方；完整满足才带环境指纹，
--- 避免蜂蜜/冰块等常见食材被误判导致缓存频繁失效。判断按保守 >= 比较（names_eq 亦同）。
--- 字段：dim 环境维度(season/moon/season+moon)；names/names_eq 具体食材(>=)；names_or 二选一；
---       tags 标签(>=)。  棱镜：花=petals_legion 装饰=decoration 甜=sweetener 冰=frozen 怪=monster
--- 香脆松子：松果=pinecone。nuts_osmanthus2 为 osmanthus 深拷贝，配方相同，只留一份。
 local _ENV_RECIPES = {
-    -- 月饼
     { dim = "season+moon", tags = { petals_legion = 2, decoration = 1, sweetener = 1 } },
-    -- 花儿粑
     { dim = "moon", tags = { petals_legion = 2, decoration = 1, sweetener = 1 } },
-    -- 月酿
     { dim = "season+moon", tags = { petals_legion = 2, decoration = 1, frozen = 1 } },
-    -- 花儿酒
     { dim = "moon", tags = { petals_legion = 2, decoration = 1, frozen = 1 } },
-    -- 临别的纸杯蛋糕
     { dim = "moon", names_or = { { "red_cap", "red_cap_cooked" } }, tags = { monster = 1, decoration = 1 } },
-    -- 松香饺子(春)
     { dim = "season", names = { pinecone = 1, corn = 1, carrot = 1 }, tags = { meat = 1 } },
-    -- 绿豆汤(夏)
     { dim = "season", names = { pinecone = 1 }, names_eq = { watermelon = 2 }, tags = { frozen = 1 } },
-    -- 红薯糖水(冬)
     { dim = "season", names = { pinecone = 1, carrot = 1 }, names_eq = { pumpkin = 2 } },
-    -- 松间云雾奶茶(秋)
     { dim = "season", names = { pinecone = 1 }, names_eq = { pumpkin = 2 }, tags = { sweetener = 1 } },
-    -- 桂馥兰香奶茶(秋) 及其深拷贝
     { dim = "season", names = { pinecone = 1 }, names_or = { { "pumpkin", "pumpkin_cooked" } }, names_eq = { petals_orchid = 1 }, tags = { sweetener = 1 } },
 }
 
--- 解析料理受环境影响维度：season/moon/season+moon；nil 表示非环境料理。
--- 不依赖 KnownModIndex（打标时机早于模组启用表加载），料理能进 db.all 即说明对应模组已启用。
 local function _EnvironmentDimension(item)
     local rd = item.recipe_def
-    -- 棱镜：cook_cant 含"专属"即为环境料理
     if rd and rd.cook_cant and type(rd.cook_cant) == "string" and rd.cook_cant:find("专属") then
         local cant = rd.cook_cant
         if cant:find("秋季满月") then return "season+moon" end
-        -- 满月/新月天专属视为仅月相
         if cant:find("满月") or cant:find("新月") then return "moon" end
-        return "season+moon"  -- 其它"专属"保守归为季节+月相，宁可多刷新
+        return "season+moon"
     end
-    -- 香脆松子：季节料理（关闭"随时可做"时才受限）
     if _CRISPY_NUTS_SEASONAL[item.prefab] then
         if _G.TUNING and _G.TUNING.SEASONAL_FOOD == true then return nil end
         return "season"
@@ -234,12 +201,10 @@ local function _EnvironmentDimension(item)
     return nil
 end
 
--- 判断料理是否受环境影响（等价于 _EnvironmentDimension 非 nil）
 local function _IsEnvironmentLocked(item)
     return _EnvironmentDimension(item) ~= nil
 end
 
--- 判断食材(names/tags)是否"完整满足"环境料理配方 rec；names/names_eq 按 >=，names_or 任一生/熟其一 >=1
 local function _EnvRecipeMatches(names, tags, rec)
     if rec.names then
         for ing, need in pairs(rec.names) do
@@ -279,7 +244,6 @@ local function _EnvRecipeMatches(names, tags, rec)
     return true
 end
 
--- 将当前食材计数(bag/fixed/pot)合并为 names/tags，用于环境料理配方匹配
 local function _CountsToNamesTags(bag_counts, fixed_counts, pot_counts, ingredients)
     local names = {}
     local tags = {}
@@ -302,8 +266,6 @@ end
 
 local Collector = {}
 
--- 通用收集：按设备遍历 cooking.recipes，覆盖所有注册的设备配方
--- 构建并收录单个料理：设备遍历与 cookbook 聚合分类两条收集路径共用
 local function _CollectRecipeItem(db, seen, cat, prefab, recipe_def)
     local item = _BuildRecipeItem(prefab, recipe_def, cat, {
         is_vanilla = _vanilla_recipes[prefab] or false,
@@ -321,7 +283,6 @@ local function CollectVanilla(db)
 
     local seen = {}
     local device_categories = {}
-    -- 排除登仙可携带香料的配方（量巨大且无用，影响显示）
     local excluded = {}
     local spicer_recipes = cooker_recipes["xd_yunxiao_portable_spicer"]
     if spicer_recipes ~= nil then
@@ -329,7 +290,6 @@ local function CollectVanilla(db)
             excluded[prefab] = true
         end
     end
-    -- 主收集：按设备遍历 cooking.recipes，配方归入对应设备分类
     for cooker, recipes in pairs(cooker_recipes) do
         if cooker ~= "portablespicer" and cooker ~= "xd_yunxiao_portable_spicer" and recipes ~= nil then
             local cat = cooker
@@ -343,7 +303,6 @@ local function CollectVanilla(db)
         end
     end
 
-    -- 补充 cookbook_recipes 的聚合分类（如 "mod"），已被主收集覆盖为设备分类的 category 不再重复处理
     local cookbook_recipes = cooking.cookbook_recipes
     if cookbook_recipes ~= nil then
         for category, recipes in pairs(cookbook_recipes) do
@@ -353,7 +312,6 @@ local function CollectVanilla(db)
                 for prefab, recipe_def in pairs(recipes) do
                     if not recipe_def.no_cookbook and not excluded[prefab] then
                         if seen[prefab] then
-                            -- 已入 db.all，仅补加聚合分类引用，不重复入 all
                             local list = db.categories[cat]
                             local already = false
                             for _, it in ipairs(list) do
@@ -374,7 +332,6 @@ local function CollectVanilla(db)
     return true
 end
 
--- Heap of Foods 酿酒桶食谱；返回是否收集成功（模组存在且有数据）
 function Collector.CollectBrewer(db)
     local hof_brewing = _G.package.loaded["hof_brewing"]
     if not hof_brewing or not hof_brewing.brewbook_recipes then
@@ -407,7 +364,6 @@ function Collector.CollectBrewer(db)
     return true
 end
 
--- 神话书说炼丹炉食谱；返回是否成功（调用方只在成功时标记已收集，便于数据延迟就绪时重试）
 function Collector.CollectMyth(db)
     local pill_refining = rawget(_G, "MYTH_PillRefining")
     if not pill_refining then
@@ -449,14 +405,12 @@ function Collector.CollectMyth(db)
     return true
 end
 
--- 登仙炼丹炉食谱；幂等（已收集的 prefab 会跳过），可反复调用以等待数据就绪
 function Collector.CollectXd(db)
     local xd_pill_recipes = _G.TUNING and _G.TUNING.XD_PILL_RECIPES
     if not xd_pill_recipes then
         return false
     end
 
-    -- 按设备内去重：xd_liandanlu 与 xd_xcdf 可能共享同名丹药但丹方不同，不能全局按 prefab 去重
     for device, recipes in pairs(xd_pill_recipes) do
         _EnsureCategory(db, device)
         local seen = {}
@@ -480,7 +434,7 @@ function Collector.CollectXd(db)
                     has_buff = true,
                     is_vanilla = false,
                 })
-                item.device = device -- 记录来源设备，供设备视图按当前设备筛选同名丹药
+                item.device = device
                 Analyzer.BuildRequirementsIndex(item)
                 _InsertItem(db, device, item)
             end
@@ -489,12 +443,8 @@ function Collector.CollectXd(db)
     return true
 end
 
--- 灵界炼丹炉设备名（容器 prefab 即分类键）
 local LJ_DEVICE = "lj_alchemy_furnace"
 
--- 灵界可作第 5 格燃料的异火。
--- 全部由 alchemy/lj_flame 生成：lj_<单段名>_flame 为本体、lj_<单段名>_flame_split 为分裂火，
--- 两者都带 lj_flame 标签。直接扫描客户端已注册的 Prefabs 自动跟随增删，无需维护名单。
 local LJ_FUEL_PATTERN = "^lj_%a+_flame$"
 local LJ_FUEL_SPLIT_PATTERN = "^lj_%a+_flame_split$"
 
@@ -513,7 +463,6 @@ local function GetLjFuelPrefabs()
             end
         end
         if #list == 0 then
-            -- prefab 尚未注册完，不缓存空结果，下次再试
             return list
         end
         table.sort(list)
@@ -522,8 +471,6 @@ local function GetLjFuelPrefabs()
     return _lj_fuel_list
 end
 
--- 灵界炼丹数据：配方以数组形式集中在 main/config/lj_alchemy_defs，
--- 由灵界自身在客户端/服务端都加载（all_clients_require_mod），此处懒取避免加载顺序问题。
 function Collector.GetLjAlchemyDefs()
     local loaded = _G.package and _G.package.loaded
     local defs = loaded and loaded["main/config/lj_alchemy_defs"]
@@ -533,8 +480,6 @@ function Collector.GetLjAlchemyDefs()
     return nil
 end
 
--- 灵界配方数组 -> 设备配方映射（prefab -> recipe_def），面板与匹配层按 prefab 取用。
--- 字段对齐智能锅通用结构：ingredients -> recipe、oneof -> alternative_recipe。
 function Collector.BuildLjRecipeMap(defs)
     local map = {}
     if defs == nil or defs.recipes == nil then
@@ -552,14 +497,12 @@ function Collector.BuildLjRecipeMap(defs)
     return map
 end
 
--- 灵界炼丹炉食谱；幂等，数据未就绪时返回 false 以便调用方重试
 function Collector.CollectLj(db)
     local defs = Collector.GetLjAlchemyDefs()
     if defs == nil then
         return false
     end
 
-    -- 异火 prefab 尚未注册完时先不建条目，避免把空燃料列表固化进配方（下次再收集）
     local fuel_prefabs = GetLjFuelPrefabs()
     if #fuel_prefabs == 0 then
         return false
@@ -580,15 +523,11 @@ function Collector.CollectLj(db)
                 minnames = minnames,
                 mintags = {},
                 maxtags = {},
-                -- 灵界 CountsMatch 语义：锅里出现配方未声明的材料类型即不成丹
                 exact_ingredients = true,
-                -- 开炉前提：第 5 格必须放入异火。仅作需求展示，不并入原料数量判定
-                -- （异火可能放在地面/未打开的容器里，纳入可做判定误判率高）
                 fuel = {
                     count = 1,
-                    -- 可作燃料的异火列表：UI 按替代组渲染，成员数达阈值自动聚合为一格
                     prefabs = fuel_prefabs,
-                    prefab = "lj_alchemy_flame",  -- 单图标回退（列表异常时使用）
+                    prefab = "lj_alchemy_flame",
                     celestial = data.lj_recipe and data.lj_recipe.celestial == true,
                 },
             }
@@ -596,8 +535,6 @@ function Collector.CollectLj(db)
                 reqs.analog_groups = analog_groups
             end
 
-            -- 炼制时长：灵界用绝对秒数（recipe.time 或所属 tier 的 time），
-            -- 智能锅弹窗按 cooktime 倍数显示（秒数 = BASE_COOK_TIME * cooktime）
             local lj_recipe = data.lj_recipe
             local tier_data = lj_recipe ~= nil and lj_recipe.tier ~= nil
                 and defs.tiers ~= nil and defs.tiers[lj_recipe.tier] or nil
@@ -622,7 +559,6 @@ function Collector.CollectLj(db)
     return true
 end
 
--- 神话食谱懒收集：成功才标记，允许重试
 function Collector.EnsureMyth(db)
     if db._myth_collected then return end
     if Collector.CollectMyth(db) then
@@ -630,14 +566,12 @@ function Collector.EnsureMyth(db)
     end
 end
 
--- 全量收集入口：清空并重建 db 的全部数据
 function Collector.CollectAll(db)
     db.all = {}
     for cat, _ in pairs(db.categories) do
         db.categories[cat] = {}
     end
 
-    -- 统一清空所有标志位与辅助数据，确保每次全量重建、不留旧值
     db._max_tag_values = nil
     db._brewer_max_tag_values = nil
     db._brewer_ingredients = nil
@@ -655,9 +589,6 @@ function Collector.CollectAll(db)
     Collector.CollectXd(db)
     Collector.CollectLj(db)
 
-    -- 为环境料理打标（is_environment_locked / env_dim）
-    -- 供"单料理级"缓存（craftable_combo_generator）按维度取指纹用；
-    -- 整锅级缓存是否涉及环境料理，由 HasEnvironmentTypes 用硬编码配方表实时判断，无需这些字段。
     for _, item in ipairs(db.all) do
         item.is_environment_locked = false
         item.env_dim = nil
@@ -676,8 +607,6 @@ function Collector.CollectAll(db)
     return db
 end
 
--- 环境变化：局部刷新受环境影响的料理（重新反推配方），不清缓存、不重建其他料理
--- 返回刷新了多少个料理
 function Collector.RefreshEnvironmentLocked(db)
     local refreshed = 0
     for _, item in ipairs(db.all) do
@@ -695,9 +624,6 @@ function Collector.RefreshEnvironmentLocked(db)
     return refreshed
 end
 
--- 判断给定食材(names/tags)是否满足任一环境料理配方，返回其环境维度集合（去重）
--- 返回 nil 表示普通组合（不涉及任何环境料理），否则返回字符串集合 { [dim]=true }
--- 供匹配枚举时区分"普通组合 / 环境组合"，环境组合的映射需按维度指纹缓存
 function Collector.IsEnvCombination(names, tags)
     if not _ENV_RECIPES or #_ENV_RECIPES == 0 then
         return nil
@@ -712,8 +638,6 @@ function Collector.IsEnvCombination(names, tags)
     return dims
 end
 
--- 判断当前食材组合（bag/fixed/pot）是否可能涉及任何环境料理
--- 供整份背包状态快速判断；详见 Collector.IsEnvCombination
 function Collector.HasEnvironmentTypes(db, bag_counts, fixed_counts, pot_counts)
     local ingredients = cooking.ingredients
     local names, tags = _CountsToNamesTags(bag_counts, fixed_counts, pot_counts, ingredients)

@@ -1,5 +1,3 @@
--- 需求区域：弹窗中最低/最高需求的滚动区域框架与条目布局
--- 提供通用滚动区域（root + scissor + content + pool + scrollbar）、需求列表构建与渲染
 local Widget      = require("widgets/widget")
 local Image       = require("widgets/image")
 local Text        = require("widgets/text")
@@ -10,7 +8,6 @@ local ResolveFoodTagAssets = require "utils/resolvefoodtagassets"
 
 local CRAFTING_ATLAS_RESOLVED = resolvefilepath(CRAFTING_ATLAS)
 
--- 区域布局常量（弹窗内各滚动区域共用）
 local LAYOUT = {
     POPUP_W        = 200,
     REQ_VIEW_H     = 75,
@@ -61,7 +58,6 @@ end
 
 local ReqSection = { LAYOUT = LAYOUT }
 
--- 创建通用滚动区域：root（带 scissor）+ content + 条目池 + 滚动条
 function ReqSection.Create(popup, name, y_offset, view_h)
     view_h = view_h or LAYOUT.REQ_VIEW_H
     local root = popup:AddChild(Widget("req_" .. name .. "_root"))
@@ -76,7 +72,6 @@ function ReqSection.Create(popup, name, y_offset, view_h)
     scrollbar:SetPosition(root_x + LAYOUT.REQ_VIEW_W - LAYOUT.REQ_VIEW_PAD_X + 3, y_offset - view_h / 2 + LAYOUT.REQ_VIEW_PAD)
     popup:AddChild(scrollbar)
 
-    -- 兄弟食材聚合悬浮层（默认隐藏；热区用于鼠标停留其上时保持展开）
     local expand = popup:AddChild(Widget("req_" .. name .. "_expand"))
     expand.bg = expand:AddChild(Image("images/global.xml", "square.tex"))
     expand.bg:SetTint(0.18, 0.12, 0.06, 0.85)
@@ -104,13 +99,11 @@ function ReqSection.CreatePoolSlot(parent)
     slot.img = slot:AddChild(Image())
     slot.txt = slot:AddChild(Text(NUMBERFONT, 14))
     slot.txt:SetString("")
-    -- 右下角角标（聚合组成员总数）
     slot.corner = slot:AddChild(Text(NUMBERFONT, 11))
     slot.corner:SetString("")
     slot.corner:Hide()
     slot.corner:SetHAlign(ANCHOR_MIDDLE)
     slot.corner:SetVAlign(ANCHOR_MIDDLE)
-    -- 透明悬浮热区（聚合组悬浮展开用）
     slot.hover = slot:AddChild(Image("images/ui.xml", "blank.tex"))
     slot.hover:SetTint(0, 0, 0, 0)
     slot.hover:Hide()
@@ -124,25 +117,21 @@ function ReqSection.ApplyScroll(section)
     section.scroll = math.clamp(section.scroll, 0, max_scroll)
     section.content:SetPosition(0, section.scroll)
     UpdateScrollbar(section.scrollbar, section.scroll, max_rows, visible_rows)
-    -- 滚动会使聚合图标位移，悬浮层跟随不准确，直接隐藏
     ReqSection.HideExpand(section)
 end
 
--- 悬浮层参数：每个成员带格子，格子在背景框内居中，逐格铺设
-local EXPAND_ICON = 24  -- 图标尺寸
-local EXPAND_SLOT = 30  -- 格子尺寸（略大于图标）
-local EXPAND_GAP  = 2   -- 格子间距
-local EXPAND_PAD  = 6   -- 背景内边距
-local EXPAND_MAX_COLS = 10 -- 每行最多列数（列数上限）
+local EXPAND_ICON = 24
+local EXPAND_SLOT = 30
+local EXPAND_GAP  = 2
+local EXPAND_PAD  = 6
+local EXPAND_MAX_COLS = 10
 local EXPAND_STEP = EXPAND_SLOT + EXPAND_GAP
 
--- 立即隐藏悬浮层
 function ReqSection.HideExpand(section)
     ReqSection.CancelHide(section)
     section.expand:Hide()
 end
 
--- 取消待执行的延迟隐藏
 function ReqSection.CancelHide(section)
     if section.hide_task then
         section.hide_task:Cancel()
@@ -150,7 +139,6 @@ function ReqSection.CancelHide(section)
     end
 end
 
--- 延迟隐藏：鼠标移向悬浮层过渡期间不关闭；结束仍不在悬浮层内才隐藏
 function ReqSection.ScheduleHide(section)
     if section.hide_task then return end
     section.hide_task = section.expand.inst:DoTaskInTime(0.2, function()
@@ -161,7 +149,6 @@ function ReqSection.ScheduleHide(section)
     end)
 end
 
--- 鼠标是否在悬浮层背景框内（世界坐标换算）
 function ReqSection.IsMouseInExpand(section)
     if not section._expand_world then return false end
     local w, s = section._expand_world, section._expand_scale
@@ -172,10 +159,8 @@ function ReqSection.IsMouseInExpand(section)
         and math.abs(ly - section._cy) <= section._hh
 end
 
--- 显示聚合悬浮层：定位到聚合槽位上方并填充全部成员格子
 function ReqSection.ShowExpand(section, members, slot_x, slot_y)
     local expand = section.expand
-    -- 动态布局：从 2 行起找最小行数，使每行不超过 MAX_COLS 列
     local ncols, nrows
     for r = 2, #members do
         local c = math.ceil(#members / r)
@@ -190,7 +175,6 @@ function ReqSection.ShowExpand(section, members, slot_x, slot_y)
     local grid_w = (ncols - 1) * EXPAND_STEP
     local grid_h = (nrows - 1) * EXPAND_STEP
 
-    -- 逐格铺设成员（格子 + 纯 Image 图标）
     local row, col = 0, 0
     for i, m in ipairs(members) do
         local cell = expand.icons[i]
@@ -225,20 +209,16 @@ function ReqSection.ShowExpand(section, members, slot_x, slot_y)
         expand.icons[i]:Hide()
     end
 
-    -- 背景框居中包裹全部格子
     local bg_w = ncols * EXPAND_SLOT + (ncols - 1) * EXPAND_GAP + EXPAND_PAD * 2
     local bg_h = nrows * EXPAND_SLOT + (nrows - 1) * EXPAND_GAP + EXPAND_PAD * 2
     expand.bg:ScaleToSize(bg_w, bg_h)
     expand.bg:SetPosition(grid_w / 2, -grid_h / 2)
     expand.bg:SetTint(0.18, 0.12, 0.06, 0.85)
 
-    -- 定位：水平对齐聚合槽位，整体上移 20px
     expand:SetPosition(slot_x - grid_w / 2, slot_y + grid_h + 36)
-    -- 悬浮层热区覆盖背景框，鼠标停留其上时保持展开
     expand.hover:ScaleToSize(bg_w, bg_h)
     expand.hover:SetPosition(grid_w / 2, -grid_h / 2)
     expand.hover:Show()
-    -- 记录鼠标位置判断数据（世界坐标 + 背景框局部矩形）
     section._expand_world = expand:GetWorldPosition()
     section._expand_scale = expand:GetScale()
     section._cx, section._cy = grid_w / 2, -grid_h / 2
@@ -248,7 +228,6 @@ function ReqSection.ShowExpand(section, members, slot_x, slot_y)
     expand:Show()
 end
 
--- 由 recipe_requirements 构建最低/最高需求展示列表
 function ReqSection.BuildReqLists(reqs)
     local min_reqs = {}
     local max_reqs = {}
@@ -256,8 +235,6 @@ function ReqSection.BuildReqLists(reqs)
         return min_reqs, max_reqs
     end
 
-    -- 燃料位（灵界炼丹炉第 5 格）：按替代组渲染（任意一种异火均可），
-    -- 成员数达到聚合阈值时自动合并为一格并带总数角标；只做展示，不参与原料数量判定
     if reqs.fuel then
         local fuel_members = {}
         for _, fname in ipairs(reqs.fuel.prefabs or {}) do
@@ -293,7 +270,6 @@ function ReqSection.BuildReqLists(reqs)
                 type = "group",
                 members = members,
                 amount = group.amount,
-                -- 成员阈值不一致时（如 发光浆果>=1 / 小发光浆果>=2）改为逐个标注
                 amounts = group.amounts,
                 display_amount = group.amounts == nil and (GEQ .. group.amount) or nil,
             })
@@ -407,7 +383,6 @@ function ReqSection.BuildReqLists(reqs)
     return min_reqs, max_reqs
 end
 
--- 渲染需求条目列表，返回总行数（供滚动范围计算）
 function ReqSection.UpdateEntries(section, reqs)
     local pool = section.pool
     local content = section.content
@@ -419,7 +394,7 @@ function ReqSection.UpdateEntries(section, reqs)
     local row_w   = (max_per_row - 1) * spacing
     local y_step  = -36
 
-    local COLLAPSE_MIN = 8 -- 兄弟成员 >= 8 才聚合显示
+    local COLLAPSE_MIN = 8
     local row_center_base = LAYOUT.POPUP_W / 2 - 15
     local layout = {}
     local cur_row = 0
@@ -454,7 +429,6 @@ function ReqSection.UpdateEntries(section, reqs)
         local py = item.row * y_step
 
         if item.req.type == "group" and item.collapsed then
-            -- 聚合显示：占一格，显示第一个成员 + 右下角总数角标 + 下方 ≥N
             local m = item.req.members[1]
             local tex, atlas = ResolveReqAssets(m.key, m.is_tag)
             table.insert(entries, {
@@ -545,7 +519,6 @@ function ReqSection.UpdateEntries(section, reqs)
                 if not ok then
                     slot.img:SetTexture("images/food_tags.xml", "unknown.tex")
                 end
-                -- 聚合条目不设 tooltip，避免与悬浮热区焦点竞争导致闪烁
                 slot.img:SetTooltip(entry.expand_members and nil or entry.tooltip)
             else
                 slot.img:SetTexture("images/food_tags.xml", "unknown.tex")
@@ -553,7 +526,6 @@ function ReqSection.UpdateEntries(section, reqs)
             slot.img:ScaleToSize(icon_size, icon_size)
             slot.txt:SetString(entry.display_amt or "")
 
-            -- 角标：聚合组在右下角显示成员总数；普通条目隐藏
             if entry.corner then
                 slot.corner:Show()
                 slot.corner:SetString(tostring(entry.corner))
@@ -564,7 +536,6 @@ function ReqSection.UpdateEntries(section, reqs)
                 slot.corner:SetString("")
             end
 
-            -- 悬浮热区：聚合组悬浮时展开全部成员
             if entry.expand_members then
                 local members = entry.expand_members
                 slot.hover:Show()

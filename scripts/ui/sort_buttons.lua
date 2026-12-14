@@ -1,4 +1,3 @@
--- 排序按钮列：三维排序（生命/饱食/理智），点击循环 降序→升序→取消
 local Widget = require("widgets/widget")
 local ImageButton = require("widgets/imagebutton")
 local L = require("ui/panel_layout")
@@ -15,8 +14,6 @@ local SORT_STATE_ASC  = 2
 
 local SortButtons = Class(Widget, function(self, opts)
     Widget._ctor(self, "SortButtons")
-    -- opts 字段：current_id 当前排序 id（nil 表示未排序）、current_state 当前排序状态、
-    -- start_y 首个按钮的 y 坐标、on_change 排序变化回调（收到 id 与 state，id 可能为 nil）
     self._on_change = opts.on_change
     self._sort_id = opts.current_id
     self._sort_state = opts.current_state or SORT_STATE_NONE
@@ -37,7 +34,6 @@ local SortButtons = Class(Widget, function(self, opts)
 
         local id = cfg.id
         btn:SetOnClick(function()
-            -- 循环：未选中→降序→升序→取消
             if self._sort_id == id then
                 if self._sort_state == SORT_STATE_DESC then
                     self._sort_state = SORT_STATE_ASC

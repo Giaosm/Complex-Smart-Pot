@@ -1,4 +1,3 @@
--- 视口调试边框：在指定父节点上画出可视区域边界，受 show_viewport_border 开关控制
 local Widget = require("widgets/widget")
 local Image = require("widgets/image")
 local Config = require("config/config_manager")

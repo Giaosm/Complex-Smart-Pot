@@ -1,4 +1,3 @@
--- 可做配方组合生成：为指定料理回溯搜索具体的食材组合 + 可制作份数（弹窗"可做配方"视图用）
 local cooking = require("cooking")
 local ComboMatcher = require("data/combo_matcher")
 local Logger = require("debug/logger")
@@ -7,7 +6,6 @@ local TagSum = require("data/ingredient_tag_sum")
 
 local CheckRecipeByCounts = ComboMatcher.CheckRecipeByCounts
 
--- 负缓存哨兵：不可制作也缓存，避免反复回溯
 local NEGATIVE = false
 local _combo_cache = Lru.new()
 
@@ -20,8 +18,6 @@ local function CacheSet(key, value)
     _combo_cache:Set(key, value or NEGATIVE)
 end
 
--- 构建组合缓存 key（料理 + bag + pot + raw_bag + 数量匹配标志 + 环境指纹）
--- 环境指纹按该料理自身维度纳入：普通料理不带指纹（永久复用），环境料理带对应维度指纹（按需失效）
 local function BuildComboCacheKey(recipe_item, bag_counts, pot_counts, raw_bag_counts, use_quantity_matching)
     local cache_key = recipe_item.prefab .. "|q" .. (use_quantity_matching and "1" or "0") .. "|"
     local keys = {}
@@ -39,7 +35,6 @@ local function BuildComboCacheKey(recipe_item, bag_counts, pot_counts, raw_bag_c
     return cache_key
 end
 
--- 验证计数表是否产出目标料理（含优先级判定）
 local function TestRecipeByCounts(cooker, recipe_item, sorted_defs, names, tags)
     if recipe_item.recipe_def == nil or recipe_item.recipe_def.test == nil then
         return false
@@ -47,7 +42,6 @@ local function TestRecipeByCounts(cooker, recipe_item, sorted_defs, names, tags)
     local recipe_prefab = recipe_item.prefab
 
     if sorted_defs then
-        -- 第一个匹配的料理才是实际产物
         for _, entry in ipairs(sorted_defs) do
             if entry.def ~= nil and entry.def.test ~= nil then
                 local ok, r = pcall(entry.def.test, cooker, names, tags)
@@ -71,16 +65,12 @@ local function TestRecipeByCounts(cooker, recipe_item, sorted_defs, names, tags)
     end
 end
 
--- 为一个料理构造一组带数量的食材（可堆叠/高数量需求设备用）
--- 返回的组合 = 配方需求的完整清单（不受锅里已放材料影响，恒定），
--- 锅里已有材料仅用于抵扣背包消耗和验证可做性，绝不混入返回组合。
 local function BuildQuantityCombo(recipe_item, bag_counts, pot_counts, cooker, max_slots, ingredients, ingredient_aliases, sorted_defs)
     local reqs = recipe_item.recipe_requirements
     if not reqs then
         return nil
     end
 
-    -- provided：锅里已投入的材料（只用于抵扣/验证，不进返回组合）
     local provided = {}
     for name, count in pairs(pot_counts or {}) do
         if count > 0 then provided[name] = count end
@@ -92,7 +82,6 @@ local function BuildQuantityCombo(recipe_item, bag_counts, pot_counts, cooker, m
         return bag_counts[name] or 0
     end
 
-    -- combo：配方需求的完整组合（恒定展示）；chosen：需从背包补充的部分（用于验证/份数）
     local combo = {}
     local chosen = {}
     local function add_combo(name, count)
@@ -101,12 +90,10 @@ local function BuildQuantityCombo(recipe_item, bag_counts, pot_counts, cooker, m
     local function add_chosen(name, count)
         chosen[name] = (chosen[name] or 0) + count
     end
-    -- 某一材料当前已投入总量（锅里 + 背包已补）
     local function have(name)
         return provided_count(name) + (chosen[name] or 0)
     end
 
-    -- 1. 强制名食材：需求恒定 = min_count；背包补足缺口
     if reqs.minnames then
         for name, min_count in pairs(reqs.minnames) do
             add_combo(name, min_count)
@@ -120,7 +107,6 @@ local function BuildQuantityCombo(recipe_item, bag_counts, pot_counts, cooker, m
         end
     end
 
-    -- 2. 可替代组（同类食材可互相替代）：优先用锅里的，不足的用背包选一种补
     if reqs.analog_groups then
         for _, group in ipairs(reqs.analog_groups) do
             local have = 0
@@ -129,7 +115,6 @@ local function BuildQuantityCombo(recipe_item, bag_counts, pot_counts, cooker, m
             end
             if have < group.amount then
                 local need = group.amount - have
-                -- 从背包选组内材料补足（组合展示该组实际采用的材料）
                 for _, gname in ipairs(group.names) do
                     local take = math.min(bag_count(gname), need)
                     if take > 0 then
@@ -146,7 +131,6 @@ local function BuildQuantityCombo(recipe_item, bag_counts, pot_counts, cooker, m
         end
     end
 
-    -- 3. 标签需求
     if reqs.mintags then
         for tag, min_val in pairs(reqs.mintags) do
             local have = 0
@@ -185,24 +169,20 @@ local function BuildQuantityCombo(recipe_item, bag_counts, pot_counts, cooker, m
         end
     end
 
-    -- 4. 验证组合是否满足料理要求（用锅里+背包的完整投入验证）
     local verify = {}
     for name, count in pairs(provided) do verify[name] = count end
     for name, count in pairs(chosen) do verify[name] = (verify[name] or 0) + count end
     local names, tags = TagSum.NamesTags(verify, ingredient_aliases, ingredients)
     if recipe_item.recipe_def ~= nil and recipe_item.recipe_def.test ~= nil then
-        -- 用游戏原始 test 验证，并做优先级判定
         if not TestRecipeByCounts(cooker, recipe_item, sorted_defs, names, tags) then
             return nil
         end
     else
-        -- 无原始 test 函数：用推导出的 requirements 校验
         if not CheckRecipeByCounts(recipe_item, names, tags, nil, ingredients) then
             return nil
         end
     end
 
-    -- 5. 可堆叠设备：不同食材种类数不能超过槽位数（按配方需求组合算）
     local distinct = 0
     for _, count in pairs(combo) do
         if count > 0 then distinct = distinct + 1 end
@@ -211,7 +191,6 @@ local function BuildQuantityCombo(recipe_item, bag_counts, pot_counts, cooker, m
         return nil
     end
 
-    -- 6. 构造带数量的组合表（返回配方需求清单，不含锅里多余材料）
     local result = {}
     for name, count in pairs(combo) do
         if count > 0 then
@@ -233,7 +212,6 @@ function ComboGen.GetRecipeCraftableCombos(db, recipe_item, bag_counts, pot_coun
         return nil
     end
 
-    -- 用 (料理 + bag + pot + raw_bag + 数量匹配标志 + 环境指纹) 做缓存 key
     local cache_key = BuildComboCacheKey(recipe_item, bag_counts, pot_counts, raw_bag_counts, use_quantity_matching)
     if _combo_cache:Get(cache_key) ~= nil then
         return CacheGet(cache_key)
@@ -242,11 +220,8 @@ function ComboGen.GetRecipeCraftableCombos(db, recipe_item, bag_counts, pot_coun
     local reqs = recipe_item.recipe_requirements
     if not reqs then return nil end
 
-    -- 酿酒设备用 brewingredients（tag 体系与烹饪锅不同）
     local ingredients = (recipe_item.is_brewer and db._brewer_ingredients) or cooking.ingredients
 
-    -- 仅数量匹配设备使用（炼丹炉等可堆叠设备，贪心 + test 生成带数量组合）
-    -- 不可堆叠设备的可做组合由 recipe_panel 按需向 ComboMatcher.EnumDishCombos 枚举，不走这里
     if not use_quantity_matching then
         return nil
     end

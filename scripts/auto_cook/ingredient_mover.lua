@@ -1,4 +1,3 @@
--- 食材移动：在容器/背包/锅之间搬运食材；食材来源扫描统一由 inventory_scanner 提供
 local GetStackSize = require("utils/getstacksize")
 local Scanner = require("inventory/inventory_scanner")
 local PlayerInv = require("utils/player_inv")
@@ -71,7 +70,6 @@ local function MoveItemFromCountOfSlot(slot, srccontainer, destcontainer, count)
     end
 end
 
--- 需求清单归一化：支持 prefab 数组（每项 1 份）、{prefab = count} 数量表、数组内 {prefab=, count=}
 local function ToCounts(data)
     if #data > 0 then
         return TagSum.CountsFromList(data)
@@ -93,7 +91,6 @@ local function SumValues(t)
     return total
 end
 
--- 按需求清单从各来源凑齐食材，返回槽位及数量列表；数量不足返回 nil
 local function CheckIng(data, auto_cook_source, notcont)
     local ing_data = ToCounts(data)
     local total_need = SumValues(ing_data)
@@ -129,18 +126,12 @@ local function CheckIng(data, auto_cook_source, notcont)
     end
 end
 
--- 灵界炼丹炉：1~4 为原料格，第 5 格是异火燃料格。
--- 自动做饭只负责填原料，燃料与开炉交给玩家，故这里只需跳过燃料格。
 local LJ_INGREDIENT_SLOTS = 4
 
--- 同步锅内食材：移出多余食材、补齐缺失食材（支持堆叠设备按数量搬运）
--- required 支持 prefab 数组或 {prefab = count} 数量表
 local function SyncPotContents(container, cont, required, auto_cook_source, cooker_prefab)
     local items = container:GetItems() or {}
     local need = ToCounts(required)
 
-    -- 判断是否"4槽可堆叠 cooker"（如 medal_cookpot）：这种锅需要每格只放 1 个并占满 4 槽，
-    -- 因此判断锅里已有食材时也必须按"每格最多 1 个"保留，把堆叠拆开，否则锅无法占满、烹饪无法触发
     local accepts_stacks = container and container.AcceptsStacks ~= nil and container:AcceptsStacks()
     local ok_slots, num_slots = pcall(function() return container:GetNumSlots() end)
     local ok_type, cont_type = pcall(function() return container.type end)
@@ -151,12 +142,10 @@ local function SyncPotContents(container, cont, required, auto_cook_source, cook
     local is_lj_furnace = cooker_prefab == "lj_alchemy_furnace"
 
     for slot, item in pairs(items) do
-        -- 灵界炼丹炉的燃料格不参与配方整理（燃料由玩家自己放）
         if item and item.prefab and not (is_lj_furnace and slot > LJ_INGREDIENT_SLOTS) then
             local stack_size = GetStackSize(item)
             local n = need[item.prefab] or 0
             if n > 0 then
-                -- 4槽可堆叠锅：每格最多保留 1 个（拆开堆叠占满格子）；其他锅按实际数量保留
                 local keep_per_slot = is_stackable_four_slot_cooker and 1 or stack_size
                 local keep = math.min(n, keep_per_slot)
                 local excess = stack_size - keep
@@ -183,14 +172,12 @@ local function SyncPotContents(container, cont, required, auto_cook_source, cook
     local found = CheckIng(need, auto_cook_source, cont)
     if not found then return false end
 
-    -- 堆叠设备（含灵界炼丹炉）按精确数量搬运，避免整叠移入导致多放
     if (accepts_stacks and not is_stackable_four_slot_cooker) or is_lj_furnace then
         for _, slot in ipairs(found) do
             MoveItemFromCountOfSlot(slot.slot, slot.cont, cont, slot.count)
             Sleep(0)
         end
     else
-        -- 普通锅/红晶锅：每次只能放入 1 个，让游戏自动分配到不同槽位
         for _, slot in ipairs(found) do
             for _ = 1, slot.count do
                 MoveItemFromAllOfSlot(slot.slot, slot.cont, cont)

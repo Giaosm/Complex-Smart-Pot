@@ -1,4 +1,3 @@
--- 调试日志：受 enable_debug_logging 开关控制
 local Config = require("config/config_manager")
 
 local Logger = {}
@@ -17,7 +16,6 @@ function Logger.Logf(fmt, ...)
     print(string.format(fmt, ...))
 end
 
--- 惰性日志：仅调试开启时执行 fn 求值
 function Logger.LogLazy(fn)
     if not Config.enable_debug_logging then return end
     print(fn())
@@ -31,7 +29,6 @@ local function GetCurrentMoonPhase()
     return _G.TheWorld and _G.TheWorld.state and _G.TheWorld.state.moonphase
 end
 
--- 当前活跃节日列表（主事件 + 额外事件，可多种并存）
 local function GetActiveEvents()
     local events = {}
     if _G.GetAllActiveEvents then
@@ -44,9 +41,6 @@ local function GetActiveEvents()
     return events
 end
 
--- 环境指纹：季节 + 月相关键阶段 + 活跃节日，用于匹配缓存 key，使环境变化时缓存失效
--- 月相只区分"满月/新月/其它"：满月或新月触发重收集，普通月相阶段间变化不触发
--- 月相归一：满月/新月单独区分，其余归为 other（失效粒度见 GetEnvFingerprintForDim 注释）
 local function CurrentMoonKey()
     local moonphase = GetCurrentMoonPhase()
     if moonphase == "full" then return "full" end
@@ -62,9 +56,6 @@ function Logger.GetEnvironmentFingerprint()
     }, "|")
 end
 
--- 按环境维度计算指纹，供"单料理级"缓存按需纳入对应维度：
--- 季节维度只纳入季节；月相维度只纳入满月/新月/其它；两者组合时都纳入；
--- 维度为空或其它值时返回 nil，表示不依赖环境、key 不纳入指纹
 function Logger.GetEnvFingerprintForDim(dim)
     if dim == nil then return nil end
     local moon_key = CurrentMoonKey()
@@ -79,7 +70,6 @@ function Logger.GetEnvFingerprintForDim(dim)
     return nil
 end
 
--- 季节/月相/节日的显示名称映射
 local _SEASON_NAMES = {
     autumn = "秋季",
     winter = "冬季",
@@ -96,7 +86,6 @@ local _MOON_PHASE_NAMES = {
     full = "满月",
 }
 
--- 各节日事件 ID 的中文名
 local _EVENT_NAMES = {
     hallowed_nights = "万圣节",
     winters_feast = "冬季盛宴",
@@ -113,7 +102,6 @@ local _EVENT_NAMES = {
     year_of_the_knight = "骑士之年",
 }
 
--- 输出当日季节、月相、节日活动
 function Logger.LogWorldContext()
     if not Config.enable_debug_logging then return end
 
@@ -130,7 +118,6 @@ function Logger.LogWorldContext()
     print("[智能锅] 节日活动 " .. (#names > 0 and table.concat(names, "、") or "无"))
 end
 
--- 扫描结果：食材计数列表
 function Logger.LogScanResult(max_slots, use_quantity_matching, mode, bag_counts)
     if not Config.enable_debug_logging then return end
     local items = {}
@@ -141,7 +128,6 @@ function Logger.LogScanResult(max_slots, use_quantity_matching, mode, bag_counts
     print("  [" .. table.concat(items, "、") .. "]")
 end
 
--- 可做料理列表
 function Logger.LogMatchResult(recipes)
     if not Config.enable_debug_logging then return end
     if recipes then

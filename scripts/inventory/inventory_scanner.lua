@@ -1,16 +1,12 @@
--- 食材扫描：面板「可做」检测与自动做饭取货共用的库存/容器扫描
--- 注意：两种用途在各来源模式下的语义已尽量对齐（"inv" 仅扫描物品栏本身，不含背包与外部容器）。
 local cooking = require("cooking")
 local GetStackSize = require("utils/getstacksize")
 local PlayerInv = require("utils/player_inv")
 
--- 「冰箱+盐盒」两类来源模式共用同一判定
 local FRIDGE_PREFABS = { icebox = true, saltbox = true }
 local function IsFridge(inst)
     return inst ~= nil and FRIDGE_PREFABS[inst.prefab] == true
 end
 
--- 把某容器里的非空格子追加到槽位列表（三处扫描共用）
 local function CollectSlots(slots, cont_inst, container)
     if container == nil then return end
     for i = 1, container:GetNumSlots() do
@@ -23,7 +19,6 @@ end
 
 local Scanner = {}
 
--- 基础计数（单个物品表），结果累计进 bag_counts（按 max_per_type 截断）与 raw_counts（原始数量）
 function Scanner.CountIngredients(items, max_per_type, device_ingredients, bag_counts, raw_counts)
     if not items then return end
     device_ingredients = device_ingredients or cooking.ingredients
@@ -41,10 +36,6 @@ function Scanner.CountIngredients(items, max_per_type, device_ingredients, bag_c
     return bag_counts
 end
 
--- 面板「可做」检测扫描（ScanForCraftCheck）：
--- 按模式从物品栏 + 手持 + 打开容器中统计食材，返回 (截断计数表, 原始计数表)
--- mode: inv / backpack_and_inv / all / fridge / fridge_and_inv
--- exclude_container: 当前打开的烹饪锅本身（其内容走锅槽监听，不在此重复统计）
 function Scanner.CountIngredientsForMode(player_inst, mode, max_per_type, device_ingredients, exclude_container)
     local bag_counts = {}
     local raw_counts = {}
@@ -86,8 +77,6 @@ function Scanner.CountIngredientsForMode(player_inst, mode, max_per_type, device
 
     return bag_counts, raw_counts
 end
-
--- 自动做饭取货扫描（ScanForAutoCook）：按来源模式列出全部可取食材的槽位列表
 
 local function ShouldScanContainer(container_inst, source)
     if source == "inv" then return false end

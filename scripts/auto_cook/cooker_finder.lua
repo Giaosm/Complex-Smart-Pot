@@ -1,9 +1,6 @@
--- 烹饪设备查找：按 prefab 与范围搜索附近可用的烹饪设备（锅/酒桶/炼丹炉）
 local ContainerDetector = require("container/container_detector")
 
--- 只要求带容器组件，具体设备类型交给 ContainerDetector 判定（支持原版锅、酒桶、神话/登仙炼丹炉等）
 local FIND_TAGS = {"_container"}
--- 注意：这是 FindEntities 的 canttags（排除项），别误命名成 MUST
 local FIND_CANT_TAGS = {'FX', 'DECOR', 'INLIMBO', 'NOCLICK', 'player'}
 
 local function IsCooker(ent)

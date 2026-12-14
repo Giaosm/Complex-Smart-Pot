@@ -1,4 +1,3 @@
--- 自动做饭控制器：对外入口，协调配方记忆、设备查找、食材搬运、烹饪执行各子模块
 local TaskQueue = require("auto_cook/task_queue")
 local CookerFinder = require("auto_cook/cooker_finder")
 local Mover = require("auto_cook/ingredient_mover")
@@ -8,13 +7,10 @@ local Logger = require("debug/logger")
 local PanelManager = require("ui/recipe_panel_manager")
 local GetStackSize = require("utils/getstacksize")
 
--- 烹饪确认与重试：点击后最多等 1 秒确认，未确认则重试，最多 3 次
 local MAX_COOK_ATTEMPTS = 3
 local COOK_CONFIRM_TIMEOUT = 1
--- 找不到可操作设备时的轮询间隔
 local IDLE_POLL_INTERVAL = FRAMES * 15
 
--- 共享任务队列：所有权不跟随 panel 生命周期（否则面板销毁会杀掉任务）
 local shared_task_queue = nil
 local function GetSharedTaskQueue()
     if not shared_task_queue then
@@ -41,7 +37,6 @@ local function IGetElement(tbl, fn)
     end
 end
 
--- 校验食材是否适合设备槽位规则（普通设备数量=槽位；特殊设备种类数≤槽位）
 local function ValidateIngredientsForCooker(ingredients, max_slots, use_quantity)
     if not ingredients or #ingredients == 0 then
         return false, "empty"
@@ -67,7 +62,6 @@ local function ValidateIngredientsForCooker(ingredients, max_slots, use_quantity
     return true
 end
 
--- 把 {prefab=, count=} 或扁平字符串数组统一展开为扁平 prefab 列表（执行层均按此处理）
 local function NormalizeIngredients(ingredients)
     if not ingredients then return nil end
     local flat = {}
@@ -83,7 +77,6 @@ local function NormalizeIngredients(ingredients)
     return flat
 end
 
--- 仅用于调试：把食材列表序列化
 local function DumpIngredients(ingredients)
     if not Logger.IsEnabled() then return "" end
     if not ingredients then return "nil" end
@@ -98,7 +91,6 @@ local function DumpIngredients(ingredients)
     return "[" .. table.concat(items, ",") .. "]"
 end
 
--- 获取锅的容器对象（优先服务端 components.container，客户端 replica.container）
 local function GetPotContainer(pot)
     if not pot then return nil end
     if pot.components and pot.components.container then
@@ -121,7 +113,6 @@ local function IsContainerOpenable(container)
     return nil
 end
 
--- 记录容器状态，用于确认烹饪/收获是否完成
 local function CaptureContainerState(container)
     if not container then return nil end
     local ok, empty = pcall(function() return container:IsEmpty() end)
@@ -134,7 +125,6 @@ local function CaptureContainerState(container)
     }
 end
 
--- 服务端/主机：stewer 组件可直接判断
 local function IsStewerCooking(pot)
     local stewer = pot and pot.components and pot.components.stewer
     if not stewer then return false end
@@ -159,7 +149,6 @@ local function IsContainerBusy(pot)
     return false
 end
 
--- 客户端：通过动画 + 容器锁定状态推断烹饪是否已开始（烹饪前能打开，烹饪后锁定）
 local function IsCookingStarted(pot, before_state)
     if not pot or not pot:IsValid() then return false end
     if IsStewerCooking(pot) then return true end
@@ -172,7 +161,6 @@ local function IsCookingStarted(pot, before_state)
     if can_open == nil then return false end
     local now_locked = not can_open
 
-    -- 烹饪前已确认满且可打开，只要现在锁定即已开始烹饪
     if before_state and before_state.full and before_state.can_open then
         return now_locked
     end
@@ -190,11 +178,9 @@ local function IsHarvestDone(pot, before_state)
     if not container then return false end
     local can_open = IsContainerOpenable(container)
     if can_open == nil then return false end
-    -- 收获前：锁定；收获后：可打开
     if before_state and not before_state.can_open and can_open then
         return true
     end
-    -- 收取后仍不可打开的容器（如炼丹炉）：以容器变空判定收获完成
     if not can_open then
         local ok, empty = pcall(function() return container:IsEmpty() end)
         if ok and empty then return true end
@@ -234,7 +220,6 @@ local function GetContainerItemCounts(container)
     return counts
 end
 
--- 等待容器可点击"烹饪"：不 busy、能打开、食材数量满足 data 要求
 local function IsContainerReadyForCook(pot, data)
     if not pot or not pot:IsValid() then return false end
     local container = GetPotContainer(pot)
@@ -326,7 +311,6 @@ local function WaitForHarvestDone(pot, before_state, timeout)
     return false
 end
 
--- 锅内已有食材必须都能被取回，否则无法清锅重排
 local function CanReworkPot(self, current_container)
     local slot_data = self._panel._slot_data
     if slot_data and next(slot_data) then
@@ -342,7 +326,6 @@ local function CanReworkPot(self, current_container)
     return true
 end
 
--- 交还手持物并关闭当前锅面板，为注册烹饪任务做准备
 local function PrepareToCook(current_container)
     if Action.HasActiveItem() then
         Action.ReturnActiveItem()
@@ -352,7 +335,6 @@ local function PrepareToCook(current_container)
     end
 end
 
--- 前置：任务队列空闲且当前有可操作的锅，否则返回 nil（调用方直接 return false）
 local function AcquireCookContainer(self)
     if self._task_queue:IsRunning() then
         return nil
@@ -364,7 +346,6 @@ local function AcquireCookContainer(self)
     return current_container
 end
 
--- 设备不支持该料理时提示并返回 false
 local function EnsureRecipeSupported(self, recipe_name)
     if self._panel._cooker_recipes and not self._panel._cooker_recipes[recipe_name] then
         Say(STRINGS.CSP.QUICK_WRONG_DEVICE)
@@ -373,9 +354,6 @@ local function EnsureRecipeSupported(self, recipe_name)
     return true
 end
 
--- 两个 *WithIngredients 方法共用的校验流水线：设备支持 → 食材展开 → 锅内可取回 → 材料充足。
--- 任一步不满足返回 nil（提示已给出）。不传 current_container 作排除容器，因为 ingredients
--- 是完整需求（含锅里已有的），CheckIng 需把锅里已有食材也算入"已有"，否则锅里已放满时会误判材料不足。
 local function PrepareIngredients(self, recipe_name, ingredients, current_container)
     if not EnsureRecipeSupported(self, recipe_name) then
         return nil
@@ -407,7 +385,6 @@ local function Cook(prefab, data, range, auto_cook_source, target_cont, quiet, p
         return Silent()
     end
 
-    -- 灵界炼丹炉自动做饭只做备料：不支持多锅联动，限定单台设备
     local is_lj_furnace = prefab == "lj_alchemy_furnace"
 
     local conts = target_cont and {target_cont} or CookerFinder.FindEnts(prefab, range, preferred_cont)
@@ -425,7 +402,6 @@ local function Cook(prefab, data, range, auto_cook_source, target_cont, quiet, p
     if ret then
         local act, right
         local cont = IGetElement(conts, function(target)
-            -- FUR_HARVEST：神话书说炼丹炉的收取动作（区别于原版 HARVEST）
             act, right = Action.GetMouseActionSoft({"HARVEST", "FUR_HARVEST", "RUMMAGE"}, target)
             if act then
                 if target._flag_next and act.action.id == "RUMMAGE" then
@@ -438,7 +414,6 @@ local function Cook(prefab, data, range, auto_cook_source, target_cont, quiet, p
 
         Logger.Logf("[智能锅] Cook: 选中设备=%s 动作=%s", tostring(cont ~= nil), tostring(act and act.action and act.action.id))
         if not cont then
-            -- 所有设备均不可操作（烹饪中/未完成），降频轮询等待状态变化，避免每帧空转扫描
             Sleep(IDLE_POLL_INTERVAL)
             return nil
         end
@@ -461,7 +436,6 @@ local function Cook(prefab, data, range, auto_cook_source, target_cont, quiet, p
                     Logger.Log("[智能锅] Cook SyncPotContents 成功")
 
                     if is_lj_furnace then
-                        -- 炼丹炉到这一步就结束：不点开炉、不放异火、不收丹，均由玩家操作
                         Logger.Log("[智能锅] 炼丹炉备料完成，结束任务")
                         Say(STRINGS.CSP.LJ_FILLED)
                         return true
@@ -513,11 +487,6 @@ local function Cook(prefab, data, range, auto_cook_source, target_cont, quiet, p
                     end
                 end
             elseif not quiet then
-                -- TODO(待解决): 客户端收获神话炼丹炉(FUR_HARVEST)超时。
-                -- 现象：客户端角色站在原地不走向炼丹炉，WaitForHarvestDone 5秒超时，
-                --        IsHarvestDone 的 container:IsEmpty() 对炼丹炉不可靠(GetItems空但IsEmpty=false)。
-                -- 主机正常；普通烹饪锅(原版HARVEST)正常。疑似 FUR_HARVEST 为 instant 动作，
-                -- 客户端 PreviewAction 不触发移动，且容器判定不可靠。已尝试"先WalkToEntity再收获"无效。
                 local before_state = CaptureContainerState(GetPotContainer(cont))
                 Action.DoMouseAction(act, right)
                 if not WaitForHarvestDone(cont, before_state) then
@@ -551,7 +520,6 @@ local function Cook(prefab, data, range, auto_cook_source, target_cont, quiet, p
             end) then
                 return true
             end
-            -- 存在烹饪中不可操作的锅：降频等待其完成再收取
             Sleep(IDLE_POLL_INTERVAL)
         end
     end
@@ -562,7 +530,6 @@ local AutoCook = Class(function(self, panel, range_init, auto_cook_source)
     self._panel = panel
     self._memory = nil
     self._active_recipe = nil
-    -- 范围由配置决定（config_manager 已收敛到 4-96，4 = 1 格），8 只在配置缺失时兜底
     self._range_search = range_init or 8
     self._auto_cook_source = auto_cook_source or "inv"
     self._task_queue = GetSharedTaskQueue()
@@ -593,7 +560,6 @@ function AutoCook:SaveMemory(ingredients, use_quantity)
         return false
     end
     self._memory = { ingredients = ingredients, use_quantity = use_quantity }
-    -- 带上当前记忆页号：面板只在这一页就是当前显示页时才画 ghost
     self._panel:UpdateMemoryPreview(ingredients, use_quantity, self:GetCurrentSlotIndex(self._active_recipe))
     Logger.Log("[智能锅] SaveMemory 成功")
     return true
@@ -693,11 +659,6 @@ function AutoCook:_UpdatePotBarLabel()
     self._panel:SetMemoryLabel(tostring(idx) .. "/" .. tostring(MemoryStore.SLOT_COUNT))
 end
 
-function AutoCook:GetActiveRecipeName()
-    return self._active_recipe
-end
-
--- 清空当前会话状态（配方记忆数据的清空由 MemoryStore.Clear 负责）
 function AutoCook:ClearMemory()
     self._memory = nil
     self._active_recipe = nil
@@ -706,7 +667,6 @@ function AutoCook:ClearMemory()
 end
 
 function AutoCook:QuickCook(recipe_name)
-    -- 必须先左键选中这道料理，右击才生效，避免没选中就误触自动做饭
     if recipe_name == nil or recipe_name ~= self._panel._pending_recipe_name then
         Say(STRINGS.CSP.QUICK_NOT_SELECTED)
         return false
@@ -749,7 +709,6 @@ function AutoCook:QuickCook(recipe_name)
         return false
     end
 
-    -- 不传 current_container 作排除容器：memory 是完整需求，CheckIng 需把锅里已有食材也算入"已有"
     if not Mover.CheckIng(memory, self._auto_cook_source) then
         Logger.Log("[智能锅] QuickCook 失败: Mover.CheckIng 食材不足")
         Say(STRINGS.CSP.QUICK_NO_INGREDIENTS)
@@ -792,8 +751,6 @@ function AutoCook:QuickCookWithIngredients(recipe_name, ingredients)
     return true
 end
 
--- 普通模式：不保存配方记忆，直接按传入食材烹饪
--- multi_pot 为 true 时多锅联动，搜索范围由配置「自动做饭搜索范围」决定，否则只烹饪当前设备
 function AutoCook:CookWithIngredients(recipe_name, ingredients, multi_pot)
     local current_container = AcquireCookContainer(self)
     if not current_container then
@@ -807,7 +764,6 @@ function AutoCook:CookWithIngredients(recipe_name, ingredients, multi_pot)
 
     PrepareToCook(current_container)
 
-    -- 灵界炼丹炉只备料，不支持多锅联动
     if current_container.prefab == "lj_alchemy_furnace" then
         multi_pot = false
     end
@@ -818,7 +774,6 @@ function AutoCook:CookWithIngredients(recipe_name, ingredients, multi_pot)
     end
     Logger.Logf("[智能锅] CookWithIngredients: multi_pot=%s range=%s target=%s",
         tostring(multi_pot), tostring(range), tostring(target ~= nil))
-    -- 仅多锅联动（右击）提示开始/结束，单锅（左击）静默执行
     if multi_pot then
         Say(STRINGS.CSP.AUTO_START)
     end
@@ -867,7 +822,6 @@ function AutoCook:Execute()
 
     local prefab = current_container.prefab
     local data = self._memory.ingredients
-    -- 灵界炼丹炉只备料：单台设备，不播报自动烹饪开始/终止
     local is_lj_furnace = prefab == "lj_alchemy_furnace"
     Logger.Log("[智能锅] Execute 检查通过，注册烹饪任务")
 

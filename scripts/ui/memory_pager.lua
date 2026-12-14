@@ -1,5 +1,3 @@
--- 记忆翻页器：横向「◀ 1/5 ▶」，挂在原版设备 UI 正上方
--- 记忆食材本身由 memory_slot_overlay 画进原版格子里，这里只负责翻页
 local Widget = require("widgets/widget")
 local ImageButton = require("widgets/imagebutton")
 local Text = require("widgets/text")
@@ -43,7 +41,6 @@ function MemoryPager:SetLabel(text)
     self._label:SetString(text)
 end
 
--- 供外部按原版 UI 坐标排布时使用（不依赖组件实例）
 MemoryPager.HEIGHT = ARROW_SIZE
 
 return MemoryPager

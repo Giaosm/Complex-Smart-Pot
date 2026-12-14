@@ -1,9 +1,5 @@
--- 食材 → 烹饪判定用的 names/tags 聚合：recipe_matcher / combo_matcher / craftable_combo_generator 共用
--- names 是「食材名 → 份数」，tags 是「tag → 权重（按份数累加）」，两者都是原版 recipe.test 的入参
 local TagSum = {}
 
--- 食材列表 → 计数表（同一 prefab 出现多次即多份）
--- 列表项可以是 prefab 字符串，也可以是 { prefab = , count = }（按数量匹配的设备）
 function TagSum.CountsFromList(prefab_list)
     local counts = {}
     for _, entry in ipairs(prefab_list) do
@@ -13,8 +9,6 @@ function TagSum.CountsFromList(prefab_list)
     return counts
 end
 
--- 计数表 → names, tags
--- ingredient_aliases：把食材 prefab 映射成 cooking.ingredients 里的名字（如 mod 食材别名）
 function TagSum.NamesTags(counts, ingredient_aliases, ingredients)
     local names = {}
     local tags = {}

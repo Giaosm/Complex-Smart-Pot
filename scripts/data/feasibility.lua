@@ -1,4 +1,3 @@
--- 可做料理判定：先按 test 真实读集把食材投影折叠，再逐料理定向搜索胜者；搜不到才兜底枚举。
 local F = {}
 
 F.stats = {
@@ -164,7 +163,6 @@ local function IsReadSubset(a, b)
     return true
 end
 
--- 遮蔽：读集 ⊆ D 的高优先级料理在 D 的每个投影叶子里取值恒等，D 满足处它必然也满足，D 永不胜出。
 local function BuildDominators(models, n)
     local dom = {}
     for i = 2, n do
@@ -206,7 +204,6 @@ local function BuildContext(cooker, all_items, bag_counts, fixed_counts, cooker_
         local cap = (bag_counts[p] or 0) + (pot_counts[p] or 0)
         if cap > max_slots then cap = max_slots end
         max_counts[p] = cap
-        -- 锅里已有料已计入 cap，可再补的量必须扣掉，否则同一份料会被算两次
         local v = cap - (fixed_counts[p] or 0)
         var_counts[p] = v > 0 and v or 0
     end
@@ -214,9 +211,6 @@ local function BuildContext(cooker, all_items, bag_counts, fixed_counts, cooker_
     for p in pairs(bag_counts) do add_type(p) end
     table.sort(types)
 
-    -- 回溯填的是 free_slots 个格子，只能靠 bag/pot 里"可补充"的量来填；
-    -- fixed 已经占了格子且已计入 base_names，不能算进可补数（否则锅里有固定食材、
-    -- 背包又刚好够填满剩余格子时会被误判为凑不齐而整盘返回空）
     local total_var = 0
     for i = 1, #types do total_var = total_var + var_counts[types[i]] end
     if total_var < free_slots then return nil end
@@ -255,7 +249,6 @@ local function BuildContext(cooker, all_items, bag_counts, fixed_counts, cooker_
         ctx.dominators = BuildDominators(ctx.models, ctx.n_models)
     end
 
-    -- 快判扫描序：读集越小 test 越宽松、越可能命中；是否被抢与顺序无关，故可重排
     local order = {}
     for i = 1, ctx.n_models do order[i] = i end
     table.sort(order, function(a, b)
@@ -300,7 +293,6 @@ local function EvalCombo(ctx, names, tags, floor, env_stream)
     return winners, maxp
 end
 
--- 等价于 Record 的胜者判定，但不建 winners 表、也不扫优先级不高于 d 的料理
 local function WinsCombo(ctx, d, env_stream, names, tags)
     if not RunModel(ctx, d, names, tags) then return false end
     local order, models, floor = ctx.win_order, ctx.models, d.priority
@@ -532,7 +524,6 @@ local function FreeList(acc)
     return free
 end
 
--- names/tags 随递归增删，单个组合零分配（兜底热路径）
 local function EnumLeafCombos(ctx, classes, sel_idx, sel_take, depth, emit)
     local names, tags, acc = {}, {}, {}
     for k, v in pairs(ctx.base_names) do names[k] = v end
@@ -637,7 +628,6 @@ function F.Solve(cooker, all_items, bag_counts, fixed_counts, cooker_recipes, ma
         return true
     end
 
-    -- 只摊开「D 成立」的叶子：覆盖的组合集合与全扫一致，但跳过 D 本就做不出的组合
     local function LeafScan(d, env_stream, classes)
         F.stats.fallback_dishes = F.stats.fallback_dishes + 1
         local sel_idx, sel_take = {}, {}
@@ -682,7 +672,7 @@ function F.Solve(cooker, all_items, bag_counts, fixed_counts, cooker_recipes, ma
 
     local dominators = ctx.dominators
     local fallback_mode = opts.fallback_mode or "leaf"
-    local on_dish = opts.on_dish  -- 性能剖析回调（仅调试用，生产环境为 nil）
+    local on_dish = opts.on_dish
 
     for mi = 1, n_models do
         local d = ctx.models[mi]
@@ -730,7 +720,6 @@ function F.Solve(cooker, all_items, bag_counts, fixed_counts, cooker_recipes, ma
                 end)
             end
 
-            -- 只有「扫完且确实做不出」（未截断且无满足叶子）才能判不可做，其余必须兜底
             if not found and (satisfied_any or leaves > budget) then
                 if fallback_mode == "global" or ncls == 0 then
                     FallbackScan(d, env_stream)

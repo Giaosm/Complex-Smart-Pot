@@ -1,5 +1,3 @@
--- 配方记忆存储：全局单例，负责持久化（TheSim:GetSetting/SetSetting）与记忆数据读写
--- setter 只改内存数据，需显式调 Save() 落盘；Clear() 会自行落盘
 local SETTING_SECTION = "complex_smart_pot"
 local SETTING_KEY = "memory"
 local SLOT_COUNT = 5
@@ -8,7 +6,6 @@ local PANEL_PREFS_DEFAULT = { category = "all", sort_id = nil, sort_state = 0 }
 
 local MemoryStore = { _data = nil }
 
--- 规范化记忆表：兼容旧格式（直接存食材数组）与 json 反序列化后的字符串键
 local function NormalizeRecipeMap(recipe_map)
     local out = {}
     if type(recipe_map) ~= "table" then return out end
@@ -98,7 +95,6 @@ function MemoryStore.GetMem(recipe_name)
     return Data()._recipe_memories[recipe_name]
 end
 
--- 清空全部配方记忆并立即落盘
 function MemoryStore.Clear()
     local d = Data()
     d._recipe_memories = {}

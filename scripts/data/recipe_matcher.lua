@@ -1,4 +1,3 @@
--- 料理匹配：根据当前食材判断可做/精确匹配的料理，管理匹配缓存
 local cooking = require("cooking")
 local INGREDIENT_ALIASES = require("data/ingredient_aliases")
 local ComboMatcher = require("data/combo_matcher")
@@ -8,7 +7,6 @@ local TagSum = require("data/ingredient_tag_sum")
 
 local _possible_cache = Lru.new()
 
--- 空表视为未命中：调用方拿 nil 会重新计算，避免把"没有可做料理"当成结果长期占坑
 local function CacheGet(key)
     local cached = _possible_cache:Get(key)
     return cached and next(cached) and cached or nil
@@ -22,7 +20,6 @@ local function BuildNamesTags(prefab_list, ingredients)
     return TagSum.NamesTags(TagSum.CountsFromList(prefab_list), INGREDIENT_ALIASES, ingredients or cooking.ingredients)
 end
 
--- 汇总某个替代材料组当前已满足的数量
 local function _AnalogGroupTotal(group, resolved)
     local total = 0
     for _, gname in ipairs(group.names) do
@@ -31,9 +28,6 @@ local function _AnalogGroupTotal(group, resolved)
     return total
 end
 
--- 该替代组还缺多少份（已满足返回 0）
--- group.amounts 存在时表示成员阈值不一致（如 a>=1 / b>=2），任一成员达标即可，
--- 因此缺口取各成员缺口的最小值；否则按"成员合计 >= amount"计算。
 local function _AnalogGroupDeficit(group, resolved)
     if group.amounts then
         local best
@@ -49,7 +43,6 @@ local function _AnalogGroupDeficit(group, resolved)
     return deficit > 0 and deficit or 0
 end
 
--- 配方是否声明了该材料（固定材料或替代组内的材料），用于严格配料设备
 local function _IsDeclaredIngredient(reqs, name)
     if reqs.minnames and reqs.minnames[name] then
         return true
@@ -66,7 +59,6 @@ local function _IsDeclaredIngredient(reqs, name)
     return false
 end
 
--- 收集所有替代材料组的成员名，供最小需求检查跳过这些名字
 local function _BuildGroupCovered(reqs)
     local covered = {}
     if reqs.analog_groups then
@@ -79,7 +71,6 @@ local function _BuildGroupCovered(reqs)
     return covered
 end
 
--- 核心筛选：用排除法检查每个配方，食材必须满足 minnames/mintags，且不超 maxnames/maxtags
 local function _CheckMinRequirements(reqs, resolved, tags, remaining_slots, max_tag_values, ingredients, max_slots)
     max_slots = max_slots or 4
     if remaining_slots >= max_slots then
@@ -231,7 +222,6 @@ function Matcher.GetPossibleRecipes(db, prefab_list, ingredients, max_slots, max
         return nil
     end
 
-    -- 缓存键：prefab 列表必须排序（调用方用 pairs 遍历，顺序不保证，否则缓存命中不稳）
     local sorted_prefabs = {}
     for _, p in ipairs(prefab_list) do table.insert(sorted_prefabs, p) end
     table.sort(sorted_prefabs)
@@ -242,8 +232,6 @@ function Matcher.GetPossibleRecipes(db, prefab_list, ingredients, max_slots, max
         table.sort(ck)
         cache_key = cache_key .. "|" .. table.concat(ck, ",")
     end
-    -- 环境指纹：仅当锅里食材可能涉及环境料理时才纳入（避免普通料理缓存随环境变化失效）
-    -- 锅里已放食材（prefab_list/counts）决定了这次可做性判断是否可能受环境料理影响
     local prefab_counts = {}
     for _, p in ipairs(prefab_list) do prefab_counts[p] = (prefab_counts[p] or 0) + 1 end
     if db:HasEnvironmentTypes(nil, prefab_counts, counts) then
@@ -269,7 +257,6 @@ function Matcher.GetPossibleRecipes(db, prefab_list, ingredients, max_slots, max
     else
         remaining_slots = max_slots - #prefab_list
     end
-    -- 有 counts 时以 counts 为准：列表版本只能表达"每格 1 份"，堆叠设备要靠 counts 带真实份数
     local names, tags
     if counts then
         names, tags = TagSum.NamesTags(counts, INGREDIENT_ALIASES, ingredients)
@@ -335,7 +322,6 @@ function Matcher.GetPossibleRecipes(db, prefab_list, ingredients, max_slots, max
                 end
             end
             if ok then
-                -- 检查最低需求；无 test 的配方（如丹药）minnames 按堆叠数量计槽位
                 if not item.recipe_def.test and reqs.minnames then
                     local needed_slots = 0
                     for name, min_amt in pairs(reqs.minnames) do
@@ -343,7 +329,6 @@ function Matcher.GetPossibleRecipes(db, prefab_list, ingredients, max_slots, max
                             needed_slots = needed_slots + 1
                         end
                     end
-                    -- 检查替代材料组（analog_groups）是否至少有一种材料
                     if reqs.analog_groups then
                         for _, group in ipairs(reqs.analog_groups) do
                             local has_any = false
@@ -422,7 +407,6 @@ function Matcher.GetMatchingRecipes(db, cooker, prefab_list, ingredients, counts
             local ok = true
             for name, count in pairs(item.recipe_requirements.minnames) do
                 local have = (names[name] or 0)
-                -- 如果 minnames 要求的大于格子数，使用实际堆叠计数
                 if have < count and counts and counts[name] then
                     have = counts[name]
                 end
@@ -487,7 +471,6 @@ function Matcher.GetMatchingRecipesFromCounts(db, cooker, bag_counts, fixed_coun
     return ComboMatcher.Match(cooker, db.all, bag_counts, fixed_counts, cooker_recipes, max_slots, ingredients, db._ingredient_aliases, pot_counts, use_quantity_matching)
 end
 
--- 从匹配结果中选出游戏实际会产出的料理（最高优先级，且当前设备可做）
 function Matcher.GetHighlightedRecipes(db, matching, cooker_recipes)
     if matching == nil then
         return nil

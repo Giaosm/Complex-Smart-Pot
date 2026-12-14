@@ -1,8 +1,5 @@
--- 可做配方组合（弹窗「可做配方」视图）：由 recipe_panel 通过 Install 挂回方法
 return function(RecipePanel)
 
--- 组合表 → 弹窗行（份数=最紧缺食材可提供的份数）；空表返回 nil
--- 枚举多少就转多少行：规模上限完全由玩家配置的 combo_calc_limit 决定
 function RecipePanel:_BuildComboRows(combos, available)
     if not combos or #combos == 0 then return nil end
     local result = {}
@@ -34,7 +31,6 @@ function RecipePanel:_ClearDishComboTask()
     self._dish_combo_rows = nil
 end
 
--- 每帧续跑组合枚举；弹窗关闭、切回最低需求视图、切料理都会取消，不长期占用 CPU
 function RecipePanel:_ScheduleDishComboStep()
     if not self._dish_combo_task or self._dish_combo_step_scheduled then return end
     self._dish_combo_step_scheduled = true
@@ -50,8 +46,6 @@ function RecipePanel:_ScheduleDishComboStep()
         local before = task:GetCount()
         task:Step(3)
         if task:IsDone() then
-            -- 全量档不写缓存，任务本身就是唯一结果副本：此处清掉会立刻重新全量计算，
-            -- 故保留到切换料理/关闭视图（届时由 _ClearDishComboTask 释放）
             if not task._no_cache then
                 self:_ClearDishComboTask()
             end
@@ -65,7 +59,6 @@ function RecipePanel:_ScheduleDishComboStep()
     end)
 end
 
--- 同一帧里弹窗可能多次取数（悬停刷新），列表没变就复用上次的行，避免重复建表
 function RecipePanel:_BuildComboRowsCached(task, available)
     local count = task:GetCount()
     if self._dish_combo_rows_task == task and self._dish_combo_rows_count == count then
@@ -78,9 +71,6 @@ function RecipePanel:_BuildComboRowsCached(task, available)
     return rows
 end
 
--- 弹窗「可做配方」：按需枚举目标料理的全部组合
--- 首次只同步跑几毫秒拿首屏，剩余部分后台分帧补算
--- 返回 (行列表或 nil, 是否仍在补算)
 function RecipePanel:_EnumerateDishCombos(recipe_item)
     local bag_counts = self._cached_bag_counts
     if not bag_counts or next(bag_counts) == nil then
@@ -89,7 +79,6 @@ function RecipePanel:_EnumerateDishCombos(recipe_item)
     end
     local pot_counts = self._cached_pot_counts or {}
     local raw_bag_counts = self._cached_bag_counts_raw or bag_counts
-    -- 锅里占的槽数（普通锅每格算1，不含堆叠）
     local fixed_counts = self._cached_fixed_counts or pot_counts
 
     local available = {}
@@ -117,20 +106,17 @@ function RecipePanel:_EnumerateDishCombos(recipe_item)
     end
     if not task then return nil, false, 0 end
 
-    -- 标题的数字用任务真实总数，不能依赖 #rows（行表是另一个量纲）
     return self:_BuildComboRowsCached(task, available), not task:IsDone(), task:GetCount()
 end
 
 function RecipePanel:GetCraftableCombinations(recipe_item)
     if not recipe_item then return nil end
 
-    -- 没有任何材料：不可能做出料理，直接返回 nil
     if not self._cached_bag_counts or next(self._cached_bag_counts) == nil then
         self:_ClearDishComboTask()
         return nil
     end
 
-    -- 数量匹配设备（炼丹炉等）：保留贪心构造（数量匹配无组合枚举概念）
     if self._use_quantity_matching then
         self:_ClearDishComboTask()
         local combos = self.data:GetRecipeCraftableCombos(

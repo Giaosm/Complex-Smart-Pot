@@ -1,7 +1,3 @@
--- 料理列表：TrueScrollList 封装，单条目的渲染、高亮、锁定、点击/右键事件
--- 渲染时从 panel 读取状态字段：_highlighted_recipes / _cooker / _cooker_recipes /
---   _backpack_recipes / _select_mode / _active_popup_data / _recipe_popup / _S / _T /
---   _enable_auto_cook / _on_dish_click / _on_right_click / scroll_list
 local Widget = require("widgets/widget")
 local Image = require("widgets/image")
 local ImageButton = require("widgets/imagebutton")
@@ -18,7 +14,6 @@ local function SafeSetTexture(img, atlas, tex)
     end
 end
 
--- 打开某道料理的弹窗并触发自动做饭（列表项多处点击逻辑共用）
 local function OpenRecipe(panel, w)
     local data = w._recipe_data
     panel._active_popup_data = data
@@ -31,11 +26,9 @@ local function OpenRecipe(panel, w)
     if panel.RefreshDishIcon then panel:RefreshDishIcon() end
 end
 
--- 关闭当前弹窗并清空选中
 local function CloseRecipe(panel)
     panel._recipe_popup:Hide()
     panel._active_popup_data = nil
-    -- 全量档的组合结果不写缓存、只挂在该任务上，弹窗关闭后必须释放，避免大表常驻
     if panel._ClearDishComboTask then panel:_ClearDishComboTask() end
     if panel._on_dish_click then
         panel._on_dish_click(nil)

@@ -1,6 +1,3 @@
--- 食谱弹窗：显示料理详情（三维、食物类型、腐烂时间、配方需求、最高限制）
--- 需求区域与可做配方区域已拆分为子组件（recipe_popup_req_section / recipe_popup_craft_section），
--- 本文件负责弹窗框架、信息区与视图切换
 local Widget      = require("widgets/widget")
 local Image       = require("widgets/image")
 local ImageButton = require("widgets/imagebutton")
@@ -15,7 +12,6 @@ local POPUP_H = 260
 local BUFF_MAX_W = POPUP_W - 20
 local MARQUEE_INTERVAL = 0.2
 
--- 标题行的垂直中心：名字与左侧收藏星共用，保证两者在同一水平线上
 local NAME_Y = POPUP_H / 2 - 15
 
 local CRAFT_VIEW_H = 155
@@ -64,7 +60,6 @@ local RecipePopup = Class(Widget, function(self, prefs, get_craftable_fn, cook_f
         end
     end)
 
-    -- 收藏星标：放在料理名字左侧，点击切换收藏（本体 global_redux 的实心/空心星）
     self.fav_star = self:AddChild(ImageButton(
         "images/global_redux.xml", "star_uncheck.tex", "star_uncheck.tex", "star_uncheck.tex", "star_uncheck.tex",
         nil, nil, {0.4, 0.4}, {0, 0}
@@ -170,17 +165,14 @@ function RecipePopup:_ApplyCraftView()
     end
 end
 
--- 组合数标题：后台还在补算时加 "+"，表示"至少这么多"
 function RecipePopup:_SetCraftTitle(count, incomplete)
     if not self._showing_craft then return end
     self.min_label:SetString(STRINGS.CSP.POPUP_CRAFTABLE .. " (" .. count .. (incomplete and "+" or "") .. ")")
 end
 
 function RecipePopup:_UpdateCraftView()
-    -- 优化：不在可做配方组合视图时，直接跳过组合计算（组合列表本就隐藏，无需计算）
     if not self._showing_craft then return end
     local count, incomplete = CraftSection.Update(self, self._craft_section, self._current_recipe_data)
-    -- 仅可做配方视图下才把标题改为"可做配方"；最低需求视图下不误改标题
     if count ~= nil then
         self:_SetCraftTitle(count, incomplete)
     end
@@ -203,14 +195,11 @@ function RecipePopup:ShowForRecipe(data, S, T)
     self.name_icon:SetPosition(name_w / 2 + 3, POPUP_H / 2 - 18)
     self.name_icon:Show()
 
-    -- 星标跟着名字走，名字过长时夹在弹窗左边界内；y 与名字共用 NAME_Y，保证中线对齐
-    -- 星星半径约 6.08（0.4 * 30.4 / 2），偏移 11 让右边缘离文字约 3px
     local star_x = -(name_w / 2 + 11)
     local star_min_x = -(POPUP_W / 2 - 6)
     if star_x < star_min_x then
         star_x = star_min_x
     end
-    -- 视觉微调：Down 2 / Right 3，让星点更贴近文字基线
     self.fav_star:SetPosition(star_x + 3, NAME_Y - 2)
     self:_RefreshFavoriteStar(Favorites.IsFavorite(data.prefab))
     self.fav_star:Show()
@@ -260,7 +249,6 @@ function RecipePopup:ShowForRecipe(data, S, T)
             local padded = full .. "    "
             self._buff_scroll = padded .. padded
             self._buff_scroll_pos = 1
-            -- 周期长度存在成员上：文本会随选中的料理变化，闭包不能捕获创建时的旧值
             self._marquee_cycle = string.utf8len(padded)
             if not self._marquee_task then
                 self._marquee_task = self.inst:DoPeriodicTask(MARQUEE_INTERVAL, function()
@@ -316,7 +304,7 @@ function RecipePopup:OnControl(control, down)
     if control ~= CONTROL_SCROLLBACK and control ~= CONTROL_SCROLLFWD then return false end
 
     local mouse = TheInput:GetScreenPosition()
-    local px, py = self:GetWorldPosition():Get()
+    local _, py = self:GetWorldPosition():Get()
     local s = self:GetScale()
     local ly = (mouse.y - py) / s.y
 

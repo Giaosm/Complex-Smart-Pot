@@ -1,5 +1,3 @@
--- 收藏存储：全局单例，按 prefab 记录，跨设备 / 跨存档（走 TheSim:GetSetting）
--- 只按 prefab 记一条：同一道菜在多个设备上共用一颗星
 local SETTING_SECTION = "complex_smart_pot"
 local SETTING_KEY = "favorites"
 
@@ -56,7 +54,6 @@ function Favorites.Count()
     return n
 end
 
--- 返回切换后的状态：true = 已收藏
 function Favorites.Toggle(prefab)
     if prefab == nil then return false end
     local d = Data()

@@ -1,6 +1,3 @@
--- 烹饪动作执行：动作收集、模拟点击、开关容器、烹饪按钮触发
--- 同时持有 StewerFn 注册表（各类设备的烹饪按钮原始函数，由 modmain 在包装前登记）
-
 local PlayerInv = require("utils/player_inv")
 
 local function HasActiveItem()
@@ -176,7 +173,6 @@ local function OpenContainer(target)
     until not (target and target.entity and target:IsValid() and target.Transform and GetMouseActionSoft({"RUMMAGE"}, target))
 end
 
--- 各类设备烹饪按钮的原始函数（未包装版本），由 modmain 在 WrapCookButtonOnce 之前登记
 local StewerFn = {}
 
 local function SetStewerFn(prefab, fn)
