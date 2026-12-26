@@ -1,16 +1,9 @@
 local GetInventoryItemAtlas = require "utils/getinventoryitematlas"
 local SanitizeAssets = require "utils/sanitizeassets"
+local AtlasUtil = require "utils/atlas_util"
 
 local function TryResolveAtlas(atlas_path, tex_name)
-  if not atlas_path or atlas_path == "FROMNUM" then return nil end
-  local resolved = resolvefilepath_soft(atlas_path)
-  if resolved and TheSim:AtlasContains(resolved, tex_name) then
-    return resolved
-  end
-  if TheSim:AtlasContains(atlas_path, tex_name) then
-    return atlas_path
-  end
-  return nil
+  return AtlasUtil.ResolveAtlasPath(atlas_path, tex_name)
 end
 
 local function ExtractFileName(path)
@@ -130,7 +123,7 @@ return function(prefab)
     local tagData = FOODTAGDEFINITIONS[prefab]
     if tagData then
       local tag_tex = tagData.tex or prefab .. ".tex"
-      local tag_atlas = tagData.atlas and resolvefilepath(tagData.atlas) or nil
+      local tag_atlas = AtlasUtil.ResolvePath(tagData.atlas)
       result = {SanitizeAssets(tag_tex, tag_atlas, localized_name)}
     end
   end

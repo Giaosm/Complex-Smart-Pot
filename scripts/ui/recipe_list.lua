@@ -3,11 +3,12 @@ local Image = require("widgets/image")
 local ImageButton = require("widgets/imagebutton")
 local TrueScrollList = require("widgets/truescrolllist")
 local L = require("ui/panel_layout")
+local AtlasUtil = require("utils/atlas_util")
 
 local CRAFTING_ATLAS_RESOLVED = resolvefilepath(CRAFTING_ATLAS)
 
 local function SafeSetTexture(img, atlas, tex)
-    if TheSim:AtlasContains(atlas, tex) then
+    if AtlasUtil.HasTexture(atlas, tex) then
         img:SetTexture(atlas, tex)
     else
         img:SetTexture("images/food_tags.xml", "unknown.tex")
