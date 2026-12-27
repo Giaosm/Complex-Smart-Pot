@@ -6,6 +6,9 @@ local L = require("ui/panel_layout")
 local AtlasUtil = require("utils/atlas_util")
 
 local CRAFTING_ATLAS_RESOLVED = resolvefilepath(CRAFTING_ATLAS)
+local SLOT_ATLAS = CRAFTING_ATLAS_RESOLVED
+local SLOT_TEX = "slot_frame.tex"
+local HIGHLIGHT_TEX = "slot_bg_buffered.tex"
 
 local function SafeSetTexture(img, atlas, tex)
     if AtlasUtil.HasTexture(atlas, tex) then
@@ -18,7 +21,7 @@ end
 local function OpenRecipe(panel, w)
     local data = w._recipe_data
     panel._active_popup_data = data
-    panel._recipe_popup:SetPosition(320, 0)
+    panel._recipe_popup:SetPosition(L.POPUP_X + L.LIST_SHIFT_X, 0)
     panel._recipe_popup:ShowForRecipe(data, panel._S, panel._T)
     if panel._enable_auto_cook and panel._on_dish_click then
         panel._on_dish_click(data.prefab)
@@ -55,8 +58,8 @@ local function Create(panel)
             local widgets = {}
             for i = 1, L.VISIBLE_ROWS do
                 local w = Widget("recipe_slot_" .. i)
-                local bg = w:AddChild(Image(CRAFTING_ATLAS_RESOLVED, "slot_frame.tex"))
-                bg:SetScale(0.5)
+                local bg = w:AddChild(Image(SLOT_ATLAS, SLOT_TEX))
+                bg:ScaleToSize(L.SLOT_SIZE, L.SLOT_SIZE)
                 w._bg = bg
 
                 local icon = w:AddChild(Image("images/ui.xml", "blank.tex"))
@@ -128,11 +131,8 @@ local function Create(panel)
 
                 local is_highlighted = panel._highlighted_recipes ~= nil
                     and panel._highlighted_recipes[data.prefab]
-                if is_highlighted then
-                    widget._bg:SetTexture(CRAFTING_ATLAS_RESOLVED, "slot_bg_buffered.tex")
-                else
-                    widget._bg:SetTexture(CRAFTING_ATLAS_RESOLVED, "slot_frame.tex")
-                end
+                widget._bg:SetTexture(SLOT_ATLAS, is_highlighted and HIGHLIGHT_TEX or SLOT_TEX)
+                widget._bg:ScaleToSize(L.SLOT_SIZE, L.SLOT_SIZE)
 
                 local is_available = true
                 if panel._cooker ~= nil and panel._cooker_recipes ~= nil then

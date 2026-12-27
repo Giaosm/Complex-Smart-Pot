@@ -6,7 +6,8 @@ local AddViewportBorder = require("debug/viewport_border")
 local ResolveInventoryItemAssets = require "utils/resolveinventoryitemassets"
 local ResolveFoodTagAssets = require "utils/resolvefoodtagassets"
 
-local CRAFTING_ATLAS_RESOLVED = resolvefilepath(CRAFTING_ATLAS)
+local SLOT_ATLAS = resolvefilepath(CRAFTING_ATLAS)
+local SLOT_TEX = "slot_frame.tex"
 
 local LAYOUT = {
     POPUP_W        = 200,
@@ -94,7 +95,7 @@ end
 function ReqSection.CreatePoolSlot(parent)
     local slot = parent:AddChild(Widget("slot"))
     slot:Hide()
-    slot.bg = slot:AddChild(Image(CRAFTING_ATLAS_RESOLVED, "slot_frame.tex"))
+    slot.bg = slot:AddChild(Image(SLOT_ATLAS, SLOT_TEX))
     slot.bg:MoveToBack()
     slot.img = slot:AddChild(Image())
     slot.txt = slot:AddChild(Text(NUMBERFONT, 14))
@@ -180,7 +181,7 @@ function ReqSection.ShowExpand(section, members, slot_x, slot_y)
         local cell = expand.icons[i]
         if not cell then
             cell = expand:AddChild(Widget("expand_cell"))
-            cell.bg = cell:AddChild(Image(CRAFTING_ATLAS_RESOLVED, "slot_frame.tex"))
+            cell.bg = cell:AddChild(Image(SLOT_ATLAS, SLOT_TEX))
             cell.bg:ScaleToSize(EXPAND_SLOT, EXPAND_SLOT)
             cell.bg:MoveToBack()
             cell.img = cell:AddChild(Image())

@@ -119,7 +119,7 @@ local RecipePanel = Class(Widget, function(self, cookbook_data, env, player_inst
     self.btn_root = self:AddChild(Widget("btn_root"))
 
     self.scroll_list = self:AddChild(RecipeList.Create(self))
-    self.scroll_list:SetPosition(L.LIST_X, 0)
+    self.scroll_list:SetPosition(L.LIST_X + L.LIST_SHIFT_X, 0)
 
     self._calc_hint = nil
 
@@ -136,7 +136,7 @@ local RecipePanel = Class(Widget, function(self, cookbook_data, env, player_inst
     end, function()
         self:_OnFavoriteChanged()
     end))
-    self._recipe_popup:SetPosition(140, 0)
+    self._recipe_popup:SetPosition(L.POPUP_X + L.LIST_SHIFT_X, 0)
 
     self:RefreshDisplay()
 end)
