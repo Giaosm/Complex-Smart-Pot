@@ -1,3 +1,5 @@
+local ContainerDetector = require("container/container_detector")
+
 local CONTAINER_SCALE = 0.6
 local DOUBLE_CLICK_INTERVAL = 0.35
 local DRAG_THRESHOLD = 3
@@ -18,19 +20,6 @@ local function SyncPanel(off, panel, x, y, z)
     end
 end
 
-local function IsConflicted(cw)
-    if TUNING ~= nil and TUNING.FUNCTIONAL_MEDAL_IS_OPEN == true then
-        if TUNING.MEDAL_CLIENT_DRAG_SWITCH ~= true then return false end
-        local setting = TUNING.MEDAL_CONTAINERDRAG_SETTING or 0
-        if setting <= 0 then return false end
-        if setting >= 2 then return true end
-        local widget = GetContainerWidget(cw)
-        return widget ~= nil and widget.dragtype ~= nil
-    end
-    local OPTS = rawget(_G, "CONFIGS_LEGION")
-    return OPTS ~= nil and OPTS.DRAGABLEUI == true
-end
-
 local function ClearDragState(self)
     if self.followhandler ~= nil then
         self.followhandler:Remove()
@@ -47,14 +36,17 @@ function ContainerUiDrag.Init(config, panel_manager, addclasspostconstruct)
         local _Close = self.Close
         self.Close = function(self, ...)
             ClearDragState(self)
-            self.csp_last_tap, self.csp_base_pos, self.csp_panel_offset, self.csp_uikey = nil, nil, nil, nil
+            self.csp_last_tap, self.csp_base_pos, self.csp_panel_offset, self.csp_uikey, self.csp_drag_enabled =
+                nil, nil, nil, nil, nil
             return _Close(self, ...)
         end
 
         local _Open = self.Open
         self.Open = function(self, container, doer, ...)
             _Open(self, container, doer, ...)
-            if not Config.enable_ui_drag or IsConflicted(self) then return end
+            self.csp_drag_enabled = false
+            if not Config.enable_ui_drag or ContainerDetector.Match(self.container) == nil then return end
+            self.csp_drag_enabled = true
 
             local uikey = self.container.prefab
             local widget = GetContainerWidget(self)
@@ -83,7 +75,7 @@ function ContainerUiDrag.Init(config, panel_manager, addclasspostconstruct)
             local old_OnControl = uitarget.OnControl
             uitarget.OnControl = function(sel, control, down, ...)
                 local parent = sel:GetParent()
-                if control == CONTROL_SECONDARY and parent ~= nil then
+                if control == CONTROL_SECONDARY and parent ~= nil and parent.csp_drag_enabled then
                     if down then parent:csp_OnDragPress() else parent:csp_EndDrag() end
                 end
                 return old_OnControl and old_OnControl(sel, control, down, ...)

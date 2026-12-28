@@ -1,7 +1,7 @@
 local isCh = locale and locale:match("^zh")
 
 name = isCh and "复杂智能锅" or "Complex Smart Pot"
-version = "1.2.4.4"
+version = "1.2.4.5"
 author = "哇唧唧哇"
 forumthread = ""
 dont_starve_compatible = false
@@ -197,8 +197,6 @@ configuration_options = {
             {
                 description = isCh and "开启" or "On",
                 data = true,
-                hover = isCh and "检测到棱镜或能力勋章模组拖拽功能开启时，本功能自动关闭"
-                    or "Auto-disabled when Prism or Functional Medal's container drag is on",
             },
         },
         default = true,
