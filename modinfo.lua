@@ -197,6 +197,8 @@ configuration_options = {
             {
                 description = isCh and "开启" or "On",
                 data = true,
+                hover = isCh and "检测到棱镜或能力勋章模组拖拽功能开启时，本功能自动关闭"
+                    or "Auto-disabled when Prism or Functional Medal's container drag is on",
             },
         },
         default = true,

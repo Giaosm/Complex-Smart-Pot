@@ -79,10 +79,7 @@ function Manager.CreatePanel(hud, container, is_brewer)
         return nil
     end
 
-    local parent = containerwidget:GetParent()
-    if parent == nil then
-        return nil
-    end
+    local cscale = containerwidget.inst.UITransform:GetScale()
 
     local enable_backpack = Config.enable_backpack_check
 	local auto_cook_source = Config.enable_auto_cook
@@ -96,9 +93,10 @@ function Manager.CreatePanel(hud, container, is_brewer)
 	end
 
 	local panel = RecipePanel(Manager._cookbook_data, { strings = STRINGS, tuning = TUNING }, hud.owner, enable_backpack, auto_cook_source, auto_cook_mode, range_init, panel_prefs, select_mode)
-    parent:AddChild(panel)
-    local pos = containerwidget:GetPosition()
-    panel:SetPosition(pos.x + 100, pos.y)
+    local pscale = panel:GetScale().x / cscale
+    containerwidget:AddChild(panel)
+    panel:SetScale(pscale, pscale, pscale)
+    panel:SetPosition(100 / cscale, 0)
     panel:SetCooker(container.prefab, is_brewer)
     panel._on_request_close = function()
         Manager.DestroyPanel(container)

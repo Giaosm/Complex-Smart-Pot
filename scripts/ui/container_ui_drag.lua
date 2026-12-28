@@ -5,7 +5,7 @@ local DOUBLE_CLICK_INTERVAL = 0.35
 local DRAG_THRESHOLD = 3
 
 local ContainerUiDrag = {}
-local Config, PanelManager, AddClassPostConstruct = nil, nil, nil
+local Config, AddClassPostConstruct = nil, nil
 
 local _ui_pos = {}
 
@@ -14,10 +14,17 @@ local function GetContainerWidget(cw)
     return rep ~= nil and rep.GetWidget ~= nil and rep:GetWidget() or nil
 end
 
-local function SyncPanel(off, panel, x, y, z)
-    if off ~= nil and panel ~= nil then
-        panel:SetPosition(x + off.x, y + off.y, z + off.z)
+local function IsOtherDragActive(cw)
+    if TUNING ~= nil and TUNING.FUNCTIONAL_MEDAL_IS_OPEN == true then
+        if TUNING.MEDAL_CLIENT_DRAG_SWITCH ~= true then return false end
+        local setting = TUNING.MEDAL_CONTAINERDRAG_SETTING or 0
+        if setting <= 0 then return false end
+        if setting >= 2 then return true end
+        local widget = GetContainerWidget(cw)
+        return widget ~= nil and widget.dragtype ~= nil
     end
+    local OPTS = rawget(_G, "CONFIGS_LEGION")
+    return OPTS ~= nil and OPTS.DRAGABLEUI == true
 end
 
 local function ClearDragState(self)
@@ -30,14 +37,14 @@ local function ClearDragState(self)
 end
 
 function ContainerUiDrag.Init(config, panel_manager, addclasspostconstruct)
-    Config, PanelManager, AddClassPostConstruct = config, panel_manager, addclasspostconstruct
+    Config, AddClassPostConstruct = config, addclasspostconstruct
 
     AddClassPostConstruct("widgets/containerwidget", function(self)
         local _Close = self.Close
         self.Close = function(self, ...)
             ClearDragState(self)
-            self.csp_last_tap, self.csp_base_pos, self.csp_panel_offset, self.csp_uikey, self.csp_drag_enabled =
-                nil, nil, nil, nil, nil
+            self.csp_last_tap, self.csp_base_pos, self.csp_uikey, self.csp_drag_enabled =
+                nil, nil, nil, nil
             return _Close(self, ...)
         end
 
@@ -45,7 +52,7 @@ function ContainerUiDrag.Init(config, panel_manager, addclasspostconstruct)
         self.Open = function(self, container, doer, ...)
             _Open(self, container, doer, ...)
             self.csp_drag_enabled = false
-            if not Config.enable_ui_drag or ContainerDetector.Match(self.container) == nil then return end
+            if not Config.enable_ui_drag or IsOtherDragActive(self) or ContainerDetector.Match(self.container) == nil then return end
             self.csp_drag_enabled = true
 
             local uikey = self.container.prefab
@@ -90,20 +97,16 @@ function ContainerUiDrag.Init(config, panel_manager, addclasspostconstruct)
             end
             local nx, ny = d.px + (x - d.mx) * d.k, d.py + (y - d.my) * d.k
             self:SetPosition(nx, ny, d.pz)
-            SyncPanel(self.csp_panel_offset, d.panel, nx, ny, d.pz)
         end
 
         function self:csp_StartDrag()
             if self.followhandler ~= nil then return end
             local mousepos = TheInput:GetScreenPosition()
             local pos = self:GetPosition()
-            local panel = PanelManager.GetPanel(self.container)
-            if panel ~= nil then self.csp_panel_offset = panel:GetPosition() - pos end
             local scale = self:GetScale().x
             self.csp_drag = {
                 mx = mousepos.x, my = mousepos.y,
                 px = pos.x, py = pos.y, pz = pos.z,
-                panel = panel,
                 k = scale > 0 and (CONTAINER_SCALE / scale) or 1,
             }
             self.csp_moved = false
@@ -128,7 +131,6 @@ function ContainerUiDrag.Init(config, panel_manager, addclasspostconstruct)
             local base = self.csp_base_pos
             if base ~= nil then
                 self:SetPosition(base)
-                SyncPanel(self.csp_panel_offset, PanelManager.GetPanel(self.container), base.x, base.y, base.z)
             end
             print(STRINGS.CSP.UI_POS_RESET or "已重置烹饪锅UI位置")
         end
