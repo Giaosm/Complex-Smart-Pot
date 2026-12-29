@@ -1,5 +1,11 @@
 GLOBAL.setmetatable(env, { __index = function(t, k) return GLOBAL.rawget(GLOBAL, k) end })
 
+if GLOBAL.KnownModIndex ~= nil and GLOBAL.KnownModIndex.IsModEnabledAny ~= nil
+    and GLOBAL.KnownModIndex:IsModEnabledAny("workshop-3866005368") then
+    print("[复杂智能锅] 检测到双端版已启用，客户端版停止加载")
+    return
+end
+
 Assets = Assets or {}
 table.insert(Assets, Asset("ATLAS", "images/food_tags.xml"))
 table.insert(Assets, Asset("IMAGE", "images/food_tags.tex"))
