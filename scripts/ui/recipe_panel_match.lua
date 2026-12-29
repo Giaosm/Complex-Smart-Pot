@@ -366,13 +366,4 @@ function RecipePanel:_ApplyBackpackMatchResult(result, combos_map, result_env, e
     FinishMatchLog(self, self._cached_bag_counts or {})
     if self.RefreshDisplay then self:RefreshDisplay() end
 end
-
-function RecipePanel:OnUpdate(dt)
-    if self._match_task and self._backpack_dirty then
-        self:_CancelBackpackMatchTask()
-        self._match_step_scheduled = false
-        self._match_pending = false
-        self:_RefreshBackpackRecipes()
-    end
-end
 end

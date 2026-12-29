@@ -311,6 +311,18 @@ local function WaitForHarvestDone(pot, before_state, timeout)
     return false
 end
 
+local function DoHarvestPot(pot, act, right)
+    local before_state = CaptureContainerState(GetPotContainer(pot))
+    Action.DoMouseAction(act, right)
+    if not WaitForHarvestDone(pot, before_state) then
+        Logger.Log("[智能锅] Cook 失败: 收获未确认完成")
+        return Silent()
+    end
+    if Action.HasActiveItem() then
+        return Silent()
+    end
+end
+
 local function CanReworkPot(self, current_container)
     local slot_data = self._panel._slot_data
     if slot_data and next(slot_data) then
@@ -487,15 +499,8 @@ local function Cook(prefab, data, range, auto_cook_source, target_cont, quiet, p
                     end
                 end
             elseif not quiet then
-                local before_state = CaptureContainerState(GetPotContainer(cont))
-                Action.DoMouseAction(act, right)
-                if not WaitForHarvestDone(cont, before_state) then
-                    Logger.Log("[智能锅] Cook 失败: 收获未确认完成")
-                    return Silent()
-                end
-                if Action.HasActiveItem() then
-                    return Silent()
-                end
+                local failed = DoHarvestPot(cont, act, right)
+                if failed then return failed end
             end
         end
     elseif not quiet then
@@ -505,15 +510,8 @@ local function Cook(prefab, data, range, auto_cook_source, target_cont, quiet, p
             return act and target
         end)
         if pot then
-            local before_state = CaptureContainerState(GetPotContainer(pot))
-            Action.DoMouseAction(act, right)
-            if not WaitForHarvestDone(pot, before_state) then
-                Logger.Log("[智能锅] Cook 失败: 收获未确认完成")
-                return Silent()
-            end
-            if Action.HasActiveItem() then
-                return Silent()
-            end
+            local failed = DoHarvestPot(pot, act, right)
+            if failed then return failed end
         else
             if not IGetElement(conts, function(target)
                 return not Action.GetMouseActionSoft({"RUMMAGE"}, target)
@@ -727,18 +725,26 @@ function AutoCook:QuickCook(recipe_name)
     return true
 end
 
-function AutoCook:QuickCookWithIngredients(recipe_name, ingredients)
+local function BeginIngredientCook(self, recipe_name, ingredients)
     local current_container = AcquireCookContainer(self)
     if not current_container then
-        return false
+        return nil
     end
 
     local flat_ingredients = PrepareIngredients(self, recipe_name, ingredients, current_container)
     if not flat_ingredients then
-        return false
+        return nil
     end
 
     PrepareToCook(current_container)
+    return current_container, flat_ingredients
+end
+
+function AutoCook:QuickCookWithIngredients(recipe_name, ingredients)
+    local current_container, flat_ingredients = BeginIngredientCook(self, recipe_name, ingredients)
+    if not current_container then
+        return false
+    end
 
     self:SaveRecipeMemory(recipe_name, flat_ingredients)
 
@@ -752,17 +758,10 @@ function AutoCook:QuickCookWithIngredients(recipe_name, ingredients)
 end
 
 function AutoCook:CookWithIngredients(recipe_name, ingredients, multi_pot)
-    local current_container = AcquireCookContainer(self)
+    local current_container, flat_ingredients = BeginIngredientCook(self, recipe_name, ingredients)
     if not current_container then
         return false
     end
-
-    local flat_ingredients = PrepareIngredients(self, recipe_name, ingredients, current_container)
-    if not flat_ingredients then
-        return false
-    end
-
-    PrepareToCook(current_container)
 
     if current_container.prefab == "lj_alchemy_furnace" then
         multi_pot = false

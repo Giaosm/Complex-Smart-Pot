@@ -18,10 +18,6 @@ function Manager.HasPanels()
     return next(Manager._panels) ~= nil
 end
 
-function Manager.GetPanel(container)
-    return Manager._panels[container]
-end
-
 local function WrapCookButtonOnce(btn)
     if btn._csp_wrapped then return end
     btn._csp_wrapped = true

@@ -50,7 +50,7 @@ local function Create(panel)
         { data = panel.data },
         function(ctx, list_root, scroll_list)
             local bg_panel = list_root:AddChild(Image("images/global.xml", "square.tex"))
-            bg_panel:SetScale(L.LIST_WIDTH + 16, L.LIST_HEIGHT + 16)
+            bg_panel:ScaleToSize(L.LIST_WIDTH + 16, L.LIST_HEIGHT + 16)
             bg_panel:SetTint(0.18, 0.12, 0.06, 0.85)
             bg_panel:SetPosition(0, 0)
             bg_panel:MoveToBack()
