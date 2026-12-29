@@ -200,8 +200,6 @@ local function _PickMax(cur, v)
     return cur
 end
 
-local _dish_proxy = {}
-
 local _spiced_foods
 do
     local ok, mod = pcall(require, "spicedfoods")
@@ -225,20 +223,25 @@ function _food_proxy:HasAnyTag(tags)
     return false
 end
 
-local function _CanPlayerEat(data, player)
-    if player == nil or player.components == nil then return true end
-    local eater = player.components.eater
-    if eater == nil or eater.PrefersToEat == nil then return true end
-    local prefab = data.prefab
-    if prefab == nil then return true end
+local function _PrepareFoodProxy(data)
     local rd = data.recipe_def
+    local prefab = data.prefab
     local foodtype = rd ~= nil and rd.foodtype or "GENERIC"
     _food_proxy.prefab = prefab
     _food_proxy._tags = rd ~= nil and rd.tags or nil
     _food_proxy._type1 = "edible_" .. foodtype
     _food_proxy._type2 = rd ~= nil and rd.secondaryfoodtype ~= nil and ("edible_" .. rd.secondaryfoodtype) or nil
     _food_proxy._spiced = _spiced_foods ~= nil and _spiced_foods[prefab] ~= nil
-    return eater:PrefersToEat(_food_proxy) == true
+    _food_proxy.components.edible.foodtype = foodtype
+    return _food_proxy
+end
+
+local function _CanPlayerEat(data, player)
+    if player == nil or player.components == nil then return true end
+    local eater = player.components.eater
+    if eater == nil or eater.PrefersToEat == nil then return true end
+    if data.prefab == nil then return true end
+    return eater:PrefersToEat(_PrepareFoodProxy(data)) == true
 end
 
 local function _DishStatsForPlayer(data, player)
@@ -260,8 +263,7 @@ local function _DishStatsForPlayer(data, player)
         local affs = affinity.prefab_affinities
         if affs ~= nil then
             prefab_aff = affs[prefab]
-            _dish_proxy.prefab = prefab
-            local base = affinity:GetFoodBasePrefab(_dish_proxy)
+            local base = affinity:GetFoodBasePrefab(_PrepareFoodProxy(data))
             base_aff = base ~= prefab and affs[base] or nil
         end
         best_aff = _PickMax(best_aff, prefab_aff)
