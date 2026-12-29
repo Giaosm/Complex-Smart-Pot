@@ -202,6 +202,45 @@ end
 
 local _dish_proxy = {}
 
+local _spiced_foods
+do
+    local ok, mod = pcall(require, "spicedfoods")
+    if ok then _spiced_foods = mod end
+end
+
+local _food_proxy = { components = { edible = {} } }
+
+function _food_proxy:HasTag(tag)
+    if tag == "preparedfood" then return true end
+    if tag == "spicedfood" then return self._spiced == true end
+    if tag == self._type1 or (self._type2 ~= nil and tag == self._type2) then return true end
+    return _HasTag(self._tags, tag)
+end
+
+function _food_proxy:HasAnyTag(tags)
+    if tags == nil then return false end
+    for _, t in pairs(tags) do
+        if self:HasTag(t) then return true end
+    end
+    return false
+end
+
+local function _CanPlayerEat(data, player)
+    if player == nil or player.components == nil then return true end
+    local eater = player.components.eater
+    if eater == nil or eater.PrefersToEat == nil then return true end
+    local prefab = data.prefab
+    if prefab == nil then return true end
+    local rd = data.recipe_def
+    local foodtype = rd ~= nil and rd.foodtype or "GENERIC"
+    _food_proxy.prefab = prefab
+    _food_proxy._tags = rd ~= nil and rd.tags or nil
+    _food_proxy._type1 = "edible_" .. foodtype
+    _food_proxy._type2 = rd ~= nil and rd.secondaryfoodtype ~= nil and ("edible_" .. rd.secondaryfoodtype) or nil
+    _food_proxy._spiced = _spiced_foods ~= nil and _spiced_foods[prefab] ~= nil
+    return eater:PrefersToEat(_food_proxy) == true
+end
+
 local function _DishStatsForPlayer(data, player)
     local health, hunger, sanity = data.health or 0, data.hunger or 0, data.sanity or 0
     if player == nil or player.components == nil then
@@ -299,9 +338,16 @@ function RecipePopup:ShowForRecipe(data, S, T)
     self:_RefreshFavoriteStar(Favorites.IsFavorite(data.prefab))
     self.fav_star:Show()
 
-    local h, f, s = _DishStatsForPlayer(data, self._player_inst)
-    local stats = string.format(STRINGS.CSP.POPUP_STATS_FMT,
-        _round1(h), _round1(f), _round1(s))
+    local stats
+    if _CanPlayerEat(data, self._player_inst) then
+        local h, f, s = _DishStatsForPlayer(data, self._player_inst)
+        stats = string.format(STRINGS.CSP.POPUP_STATS_FMT,
+            _round1(h), _round1(f), _round1(s))
+        self.stats_text:SetColour(0.85, 0.85, 0.85, 1)
+    else
+        stats = STRINGS.CSP.POPUP_NOT_EDIBLE or "本角色不可食用"
+        self.stats_text:SetColour(0.86, 0.45, 0.40, 1)
+    end
     self.stats_text:SetString(stats)
 
     local rd = data.recipe_def
