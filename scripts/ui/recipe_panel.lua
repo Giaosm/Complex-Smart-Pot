@@ -135,7 +135,7 @@ local RecipePanel = Class(Widget, function(self, cookbook_data, env, player_inst
         end
     end, function()
         self:_OnFavoriteChanged()
-    end, self._player_inst))
+    end))
     self._recipe_popup:SetPosition(L.POPUP_X + L.LIST_SHIFT_X, 0)
 
     self:RefreshDisplay()

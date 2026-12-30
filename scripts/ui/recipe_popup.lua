@@ -18,14 +18,13 @@ local CRAFT_VIEW_H = 155
 
 local SCROLL_STEP = ReqSection.LAYOUT.SCROLL_STEP
 
-local RecipePopup = Class(Widget, function(self, prefs, get_craftable_fn, cook_fn, on_favorite_changed, player_inst)
+local RecipePopup = Class(Widget, function(self, prefs, get_craftable_fn, cook_fn, on_favorite_changed)
     Widget._ctor(self, "RecipePopup")
 
     self._prefs = prefs or {}
     self._get_craftable_fn = get_craftable_fn
     self._cook_fn = cook_fn
     self._on_favorite_changed = on_favorite_changed
-    self._player_inst = player_inst
 
     self:SetScale(2, 2, 2)
 
@@ -181,141 +180,6 @@ end
 
 local function _round1(v) return math.floor((v or 0) * 10 + 0.5) / 10 end
 
-local function _HasTag(tags, tag)
-    if tags == nil then return false end
-    for _, v in pairs(tags) do
-        if v == tag then return true end
-    end
-    return false
-end
-
-local function _Num(v)
-    if v == nil then return 1 end
-    return v
-end
-
-local function _PickMax(cur, v)
-    if v == nil then return cur end
-    if cur == nil or v > cur then return v end
-    return cur
-end
-
-local _spiced_foods
-do
-    local ok, mod = pcall(require, "spicedfoods")
-    if ok then _spiced_foods = mod end
-end
-
-local _food_proxy = { components = { edible = {} } }
-
-function _food_proxy:HasTag(tag)
-    if tag == "preparedfood" then return true end
-    if tag == "spicedfood" then return self._spiced == true end
-    if tag == self._type1 or (self._type2 ~= nil and tag == self._type2) then return true end
-    return _HasTag(self._tags, tag)
-end
-
-function _food_proxy:HasAnyTag(tags)
-    if tags == nil then return false end
-    for _, t in pairs(tags) do
-        if self:HasTag(t) then return true end
-    end
-    return false
-end
-
-local function _PrepareFoodProxy(data)
-    local rd = data.recipe_def
-    local prefab = data.prefab
-    local foodtype = rd ~= nil and rd.foodtype or "GENERIC"
-    _food_proxy.prefab = prefab
-    _food_proxy._tags = rd ~= nil and rd.tags or nil
-    _food_proxy._type1 = "edible_" .. foodtype
-    _food_proxy._type2 = rd ~= nil and rd.secondaryfoodtype ~= nil and ("edible_" .. rd.secondaryfoodtype) or nil
-    _food_proxy._spiced = _spiced_foods ~= nil and _spiced_foods[prefab] ~= nil
-    _food_proxy.components.edible.foodtype = foodtype
-    return _food_proxy
-end
-
-local function _CanPlayerEat(data, player)
-    if player == nil or player.components == nil then return true end
-    local eater = player.components.eater
-    if eater == nil or eater.PrefersToEat == nil then return true end
-    if data.prefab == nil then return true end
-    return eater:PrefersToEat(_PrepareFoodProxy(data)) == true
-end
-
-local function _DishStatsForPlayer(data, player)
-    local health, hunger, sanity = data.health or 0, data.hunger or 0, data.sanity or 0
-    if player == nil or player.components == nil then
-        return health, hunger, sanity
-    end
-    local comps = player.components
-    local eater = comps.eater
-    local affinity = comps.foodaffinity
-    local memory = comps.foodmemory
-    local rd = data.recipe_def
-    local prefab = data.prefab
-    local tags = rd ~= nil and rd.tags or nil
-
-    local prefab_aff, base_aff
-    local best_aff
-    if affinity ~= nil then
-        local affs = affinity.prefab_affinities
-        if affs ~= nil then
-            prefab_aff = affs[prefab]
-            local base = affinity:GetFoodBasePrefab(_PrepareFoodProxy(data))
-            base_aff = base ~= prefab and affs[base] or nil
-        end
-        best_aff = _PickMax(best_aff, prefab_aff)
-        best_aff = _PickMax(best_aff, base_aff)
-        if rd ~= nil then
-            local ft = rd.foodtype
-            if ft ~= nil and affinity.foodtype_affinities ~= nil then
-                best_aff = _PickMax(best_aff, affinity.foodtype_affinities[ft])
-            end
-        end
-        local tag_affs = affinity.tag_affinities
-        if tag_affs ~= nil then
-            for tag, bonus in pairs(tag_affs) do
-                if tag == "preparedfood" or _HasTag(tags, tag) then
-                    best_aff = _PickMax(best_aff, bonus)
-                end
-            end
-        end
-    end
-
-    local do_food_effects = true
-    if eater ~= nil then
-        if (eater.strongstomach and _HasTag(tags, "monstermeat"))
-            or (eater.eatsrawmeat and _HasTag(tags, "rawmeat"))
-            or prefab_aff ~= nil or base_aff ~= nil then
-            do_food_effects = false
-        end
-    end
-
-    local base_mult = 1
-    if memory ~= nil and memory.GetFoodMultiplier ~= nil then
-        base_mult = memory:GetFoodMultiplier(prefab)
-    end
-    local health_abs = eater ~= nil and _Num(eater.healthabsorption) or 1
-    local hunger_abs = eater ~= nil and _Num(eater.hungerabsorption) or 1
-    local sanity_abs = eater ~= nil and _Num(eater.sanityabsorption) or 1
-    local affinity_mult = best_aff or 1
-
-    if health < 0 and not do_food_effects then
-        health = 0
-    else
-        health = health * base_mult * health_abs
-    end
-    if sanity < 0 and not do_food_effects then
-        sanity = 0
-    else
-        sanity = sanity * base_mult * sanity_abs
-    end
-    hunger = hunger * affinity_mult * base_mult * hunger_abs
-    return health, hunger, sanity
-end
-
 function RecipePopup:ShowForRecipe(data, S, T)
     if data == nil then
         self.name_icon:Hide()
@@ -340,16 +204,8 @@ function RecipePopup:ShowForRecipe(data, S, T)
     self:_RefreshFavoriteStar(Favorites.IsFavorite(data.prefab))
     self.fav_star:Show()
 
-    local stats
-    if _CanPlayerEat(data, self._player_inst) then
-        local h, f, s = _DishStatsForPlayer(data, self._player_inst)
-        stats = string.format(STRINGS.CSP.POPUP_STATS_FMT,
-            _round1(h), _round1(f), _round1(s))
-        self.stats_text:SetColour(0.85, 0.85, 0.85, 1)
-    else
-        stats = STRINGS.CSP.POPUP_NOT_EDIBLE or "本角色不可食用"
-        self.stats_text:SetColour(0.86, 0.45, 0.40, 1)
-    end
+    local stats = string.format(STRINGS.CSP.POPUP_STATS_FMT,
+        _round1(data.health), _round1(data.hunger), _round1(data.sanity))
     self.stats_text:SetString(stats)
 
     local rd = data.recipe_def
